@@ -60,10 +60,10 @@
 <body>
 <h1>Voronoi Web Generator</h1>
 <button id="btn_fullscreen" type="button">⛶ Full size view</button>
-<canvas id="c" width="2200" height="1500"></canvas>
+<canvas id="c" width="3000" height="2200"></canvas>
 
 <div class="panel">
-  <p class="section-label">fixed material sheet · 22 × 15 in</p>
+  <p class="section-label">fixed material sheet · 30 × 22 in</p>
   <div class="ctrl"><label>minimum mat size</label><select id="s_frame"></select></div>
   <p class="note" id="layout_info">The visible art opening is set by the selected mat size.</p>
   <hr class="divider">
@@ -95,8 +95,8 @@ const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 let W=600, H=600, PPI=100;
 let panelWIn=6, panelHIn=6, artWIn=4, artHIn=4;
-const stockWIn=22, stockHIn=15;
-let sheetW=2200, sheetH=1500, packCols=3, packRows=2, packXIn=2, packYIn=1.5;
+const stockWIn=30, stockHIn=22;
+let sheetW=3000, sheetH=2200, packCols=4, packRows=3, packXIn=3, packYIn=2;
 const FRAME_SIZES=[[6,6],[6,8],[8,8],[8,10],[8,12],[10,10],[10,12],[10,14],[11,14],[12,12],[12,14],[14,12],[14,14],[16,12],[16,14],[18,14],[20,14]];
 const EDGE_CLEARANCE_MM=0.75;
 const MIN_MAT_BORDER_IN=1;
@@ -568,7 +568,7 @@ function buildSvg() {
 
 // ── Wiring ───────────────────────────────────────────────────────
 document.getElementById('btn_gen').onclick = generate;
-// Fixed 22 × 15 in stock; the selected mat size determines the visible opening.
+// Fixed 30 × 22 in stock; the selected mat size determines the visible opening.
 const frameSelect=document.getElementById('s_frame');
 frameSelect.onchange=updateFabricationLayout;
 const fullscreenButton=document.getElementById('btn_fullscreen');
