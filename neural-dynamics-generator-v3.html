@@ -903,20 +903,9 @@ function safeCellShape(i, gradient, packBias, roundness) {
   const pts = polygons[i];
   if (!pts || pts.length < 3) return null;
   const [sx, sy] = seeds[i];
-  const cx = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
-  const cy = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
-  let minInsetRadius = Infinity;
-  for (let j = 0; j < pts.length; j++) {
-    const a = pts[j], b = pts[(j + 1) % pts.length];
-    const edgeLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (edgeLength < 1e-9) continue;
-    const distance = Math.abs((b[0]-a[0])*(cy-a[1]) - (b[1]-a[1])*(cx-a[0])) / edgeLength;
-    minInsetRadius = Math.min(minInsetRadius, distance);
-  }
   const clearance = MIN_CUT_INSET_PER_SIDE_MM * PPI / 25.4;
   const styleInset=cellInsetMm(sx,sy,gradient,packBias)*PPI/25.4;
   const insetDistance=clearance+styleInset;
-  if (!Number.isFinite(minInsetRadius) || minInsetRadius <= insetDistance) return null;
   // Merge near-zero Voronoi edges before constructing offset normals. If they
   // are welded only after offsetting, unstable normals can leave a cut path
   // closer than the requested clearance and create endpoint specks.
@@ -946,6 +935,13 @@ function safeCellShape(i, gradient, packBias, roundness) {
     return waveMode==='off'||waveCycles===0?0:waveAmplitude*(0.5+0.5*wave)*PPI/25.4;
   });
   const minOpeningArea=Math.pow(MIN_OPENING_WIDTH_MM*PPI/25.4,2);
+  const shapeAtInset=insetMm=>{
+    const edgeInsets=edgeAdditions.map(extra=>Math.max(0,insetMm)+extra);
+    const inset=insetConvexPolygon(cleanCell,edgeInsets);
+    if(!inset) return null;
+    const rounded=roundCorners(weldShortEdges(inset),roundness);
+    return rounded&&rounded.length>=3?rounded:null;
+  };
   const shapeAtScale=scale=>{
     const edgeInsets=edgeAdditions.map(extra=>insetDistance+extra*scale);
     const inset=insetConvexPolygon(cleanCell,edgeInsets);
@@ -960,12 +956,23 @@ function safeCellShape(i, gradient, packBias, roundness) {
   // reduce only this cell's wave strength until it fits. The base inset is
   // never scaled, so every side still retains the required minimum web.
   let low=0,high=1,best=shapeAtScale(0);
-  if(!isLargeEnough(best)) return null;
-  for(let pass=0;pass<12;pass++) {
-    const mid=(low+high)/2,candidate=shapeAtScale(mid);
-    if(isLargeEnough(candidate)){low=mid;best=candidate;} else high=mid;
+  if(isLargeEnough(best)) {
+    for(let pass=0;pass<12;pass++) {
+      const mid=(low+high)/2,candidate=shapeAtScale(mid);
+      if(isLargeEnough(candidate)){low=mid;best=candidate;} else high=mid;
+    }
+    return best;
   }
-  return best;
+  // The requested inset cannot fit this cell. Keep the opening instead of
+  // dropping it: thin the inset toward zero, then fall back to the cell's own
+  // web outline. These cells can end up with less than the 0.75 mm target web,
+  // but no seed disappears from the design.
+  for(const fraction of [0.5,0.25,0]) {
+    const thin=shapeAtInset(insetDistance*fraction);
+    if(thin) return thin;
+  }
+  const welded=weldShortEdges(pts);
+  return welded.length>=3?welded:null;
 }
 
 // One acceptance rule for initial cells and local-fill candidates. It checks
