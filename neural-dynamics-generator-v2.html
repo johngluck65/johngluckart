@@ -520,8 +520,10 @@ function generate() {
 
 function drawPanelPreview(x,y,design) {
   ctx.save(); ctx.translate(x*PPI,y*PPI);
-  // White panel stock with a visible outer border; artwork occupies the inner area.
-  ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,W,H);
+  // Mat board is uncut stock, so tint it against the white sheet. When it was
+  // drawn white on white the 6 × 6 mats disappeared and the sheet looked like
+  // a dozen small pictures floating on blank paper.
+  ctx.fillStyle='#e9e5dc'; ctx.fillRect(0,0,W,H);
   const bx=borderPxX(), by=borderPxY();
   ctx.save(); ctx.beginPath(); ctx.rect(bx,by,W-2*bx,H-2*by); ctx.clip();
   ctx.fillStyle=makePaperGradient('rainbow'); ctx.fillRect(bx,by,W-2*bx,H-2*by); ctx.restore();
@@ -532,7 +534,9 @@ function drawPanelPreview(x,y,design) {
     const shape=safeCellShape(i,+document.getElementById('s_softness').value/100,design.polygons); if(!shape) continue;
     drawPoly(shape);ctx.fillStyle='#000000';ctx.fill();
   }
-  ctx.strokeStyle='#444';ctx.lineWidth=1;ctx.strokeRect(0,0,W,H);
+  // Cut outline around the mat, and the visible art window inside it.
+  ctx.strokeStyle='#8a8578';ctx.lineWidth=1;ctx.strokeRect(0.5,0.5,W-1,H-1);
+  ctx.strokeStyle='#b8b2a4';ctx.strokeRect(bx,by,W-2*bx,H-2*by);
   ctx.restore();
 }
 
