@@ -173,9 +173,18 @@
     <div class="ctrl"><label for="s_photo_scale">photo size</label><select id="s_photo_scale"><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select></div>
     <p id="photo_note" class="note" aria-live="polite">Upload a photo as the background. Size is relative to the panel.</p>
   </div>
+  <hr class="divider">
+  <p class="section-label">export</p>
+  <div class="btn-row">
+    <button id="btn_svg">⬇ Fabricator SVG</button>
+    <button id="btn_svg_preview">⬇ Black preview SVG</button>
+  </div>
+  <p class="note">The black preview SVG is for viewing only. Use Fabricator SVG for cutting.</p>
+  <p class="note">The sheet is sized from the selected frame and paper stock; shared panel edges are cut once.</p>
 
 </div>
 
+<script src="assets/fab-core.js"></script>
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
@@ -309,16 +318,10 @@ const OPENING_PACKING = 1;
 const MASTER_PATTERN_SEED = (Math.random()*0x100000000)>>>0;
 const MIN_WEB_JUNCTION_ANGLE = Math.PI/12;
 const MIN_CELL_EDGE_RATIO = 0.025;
-function makeSeededRandom(seed) {
-  let state=seed>>>0;
-  return function() {
-    state=(state+0x6D2B79F5)>>>0;
-    let value=state;
-    value=Math.imul(value^(value>>>15),value|1);
-    value^=value+Math.imul(value^(value>>>7),value|61);
-    return ((value^(value>>>14))>>>0)/4294967296;
-  };
-}
+// Seeded PRNG and polygon math come from assets/fab-core.js. The local names
+// are kept so every call site in this file stays unchanged.
+const { makeSeededRandom, polyToSvgD, polyArea, shrinkPoly, angleAt, fitForSheet } = Fab;
+function drawPoly(pts) { Fab.drawPoly(ctx, pts); }
 function maxCellsForArtArea(w,h) {
   const borderIn=Math.min(0.55,Math.max(0.30,Math.min(w,h)*0.08));
   const usableWmm=Math.max(0,w-borderIn*2)*25.4;
@@ -344,26 +347,7 @@ function panelDimensions() {
   const option=FRAMING_OPTIONS[+document.getElementById('s_opening').value]||FRAMING_OPTIONS[0];
   return {w:option.frameW,h:option.frameH,matW:option.windowW,matH:option.windowH,customFrame:option.customFrame};
 }
-function fitForSheet(pieceW, pieceH, stockW, stockH) {
-  const margin = 0.125, gap = 0;
-  let best = null;
-  for (const rotated of [false]) {
-    const w = pieceW, h = pieceH;
-    const usableW = stockW - margin*2, usableH = stockH - margin*2;
-    const cols = Math.max(0, Math.floor((usableW + gap + 1e-9) / (w + gap)));
-    const rows = Math.max(0, Math.floor((usableH + gap + 1e-9) / (h + gap)));
-    const count = cols * rows;
-    if (!best || count > best.count) best = {rotated,w,h,cols,rows,count};
-  }
-  if (!best || best.count < 1) return {count:0,positions:[]};
-  const totalW = best.cols*best.w + (best.cols-1)*gap;
-  const totalH = best.rows*best.h + (best.rows-1)*gap;
-  const x0 = (stockW-totalW)/2, y0 = (stockH-totalH)/2;
-  const positions=[];
-  for(let row=0;row<best.rows;row++) for(let col=0;col<best.cols;col++)
-    positions.push({x:x0+col*(best.w+gap),y:y0+row*(best.h+gap),rotated:best.rotated});
-  return {...best,positions};
-}
+
 function smallBedFits(w,h) { return (w<=32&&h<=18)||(w<=18&&h<=32); }
 function selectStock(pieceW,pieceH) {
   const halfLayout=fitForSheet(pieceW,pieceH,SHEETS.half.w,SHEETS.half.h);
@@ -632,14 +616,7 @@ function applySeedDistribution() {
   }
 }
 
-function polyArea(pts) {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const [x1,y1] = pts[i], [x2,y2] = pts[(i+1)%pts.length];
-    a += x1*y2 - x2*y1;
-  }
-  return Math.abs(a) / 2;
-}
+
 
 // Lloyd relaxation: repeatedly move each seed to its own cell's centroid
 // and recompute. This is the standard fix for slivers/needles in a
@@ -780,11 +757,7 @@ function repairSliverSeeds(targetCount=seeds.length) {
 }
 
 // ── Polygon operations ───────────────────────────────────────────
-function shrinkPoly(pts, factor) {
-  const cx = pts.reduce((s,p)=>s+p[0],0)/pts.length;
-  const cy = pts.reduce((s,p)=>s+p[1],0)/pts.length;
-  return pts.map(([x,y])=>[cx+(x-cx)*factor, cy+(y-cy)*factor]);
-}
+
 
 // Corner fillet: target-radius based, not a flat edge fraction. A flat
 // fraction (the previous version) caps every corner's cut at the same
@@ -797,13 +770,7 @@ function shrinkPoly(pts, factor) {
 // visual roundness. Where two corners' requests exceed their shared edge,
 // scale both down proportionally, which naturally lets an acute corner
 // claim most of an edge from a neighbor that barely needed its share.
-function angleAt(prev, cur, next) {
-  const v1x = prev[0]-cur[0], v1y = prev[1]-cur[1];
-  const v2x = next[0]-cur[0], v2y = next[1]-cur[1];
-  const dot = v1x*v2x + v1y*v2y;
-  const cross = v1x*v2y - v1y*v2x;
-  return Math.atan2(Math.abs(cross), dot);
-}
+
 
 // Weld near-zero-length edges before rounding. Lloyd relaxation pushes
 // seeds toward even spacing, which occasionally makes 4+ points nearly
@@ -867,18 +834,9 @@ function roundCorners(pts, roundness, segs = 12) {
   return out.length>=3?out:pts;
 }
 
-function drawPoly(pts) {
-  ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-  ctx.closePath();
-}
 
-function polyToSvgD(pts) {
-  let d = `M${pts[0][0].toFixed(4)},${pts[0][1].toFixed(4)}`;
-  for (let i = 1; i < pts.length; i++) d += `L${pts[i][0].toFixed(4)},${pts[i][1].toFixed(4)}`;
-  return d + 'Z';
-}
+
+
 
 // ── Compute a physical inset from size gradient + packing ─────────
 // Gradient adds a position-dependent inset even at maximum packing, so its
@@ -1112,24 +1070,22 @@ function drawGuideHoles(lineMode) {
 
 function draw() {
   const cellColor=cellFills.black;
-  // Crop tightly to the cut geometry so the preview has no panel perimeter
-  // or unused sheet area. This changes only the view, not the physical paths.
+  // Frame the whole piece: mat border plus the inset visible art area. The
+  // earlier tight crop to the cut geometry changed the scale a layout was
+  // read at (cells rendered ~2.7x larger and the mat disappeared), so the
+  // same point field no longer looked like the original generator's output.
+  // This is a view change only; the physical paths are untouched.
   const design=designs[0];
   if(!design) return;
-  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
-  for(const shape of design.cutouts) if(shape) for(const [x,y] of shape) {
-    minX=Math.min(minX,x);minY=Math.min(minY,y);
-    maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
-  }
-  if(!Number.isFinite(minX)) return;
-  const viewW=Math.max(1,Math.ceil(maxX-minX)),viewH=Math.max(1,Math.ceil(maxY-minY));
+  const viewW=Math.max(1,Math.round(panelWIn*PPI));
+  const viewH=Math.max(1,Math.round(panelHIn*PPI));
   if(canvas.width!==viewW) canvas.width=viewW;
   if(canvas.height!==viewH) canvas.height=viewH;
   applyPreviewSizing();
   ctx.clearRect(0,0,viewW,viewH);
   if(document.getElementById('s_background').value==='photo'&&backingPhoto) drawPhotoInPanel();
   else {ctx.fillStyle=makeUserGradient(viewW,viewH);ctx.fillRect(0,0,viewW,viewH);}
-  ctx.save();ctx.translate(-minX,-minY);
+  ctx.save();ctx.translate(Math.round(artXIn*PPI),Math.round(artYIn*PPI));
   for(let i=0;i<design.cutouts.length;i++) {
     const shape=design.cutouts[i];
     if(!shape) continue;
@@ -1463,6 +1419,9 @@ document.getElementById('photo_upload').onchange=event=>{
 };
 document.getElementById('btn_clear_photo').onclick=()=>clearBackingPhoto();
 document.getElementById('s_photo_scale').onchange=draw;
+const downloadSvg=(markup,filename)=>Fab.downloadTextFile(markup,filename,'image/svg+xml');
+document.getElementById('btn_svg').onclick=()=>downloadSvg(buildSvg(false),'voronoi-web-generator-fabricator.svg');
+document.getElementById('btn_svg_preview').onclick=()=>downloadSvg(buildSvg(true),'voronoi-web-generator-black-preview.svg');
 ['s_count'].forEach(id=>{
   const el=document.getElementById(id), key=id.split('_')[1];
   el.oninput=()=>{clearManualEdits();document.getElementById('v_'+key).textContent=el.value;generate();};
