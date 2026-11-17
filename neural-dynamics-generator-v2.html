@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Neural Dynamics Generator — Fabricator Option</title>
+<title>Voronoi Web Generator</title>
 
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -58,7 +58,7 @@
 </style>
 </head>
 <body>
-<h1>Neural Dynamics Generator · Fabricator Option</h1>
+<h1>Voronoi Web Generator</h1>
 <button id="btn_fullscreen" type="button">⛶ Full size view</button>
 <canvas id="c" width="2200" height="1500"></canvas>
 
@@ -563,7 +563,7 @@ function buildSvg() {
     }
   }
   const reference=`${stockWIn} × ${stockHIn} in sheet; ${panelWIn} × ${panelHIn} in mats; ${artWIn} × ${artHIn} in visible openings; ${positions.length} copies`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${reference}" data-scale="100%"><title>Neural Dynamics Fabricator Sheet</title><desc>Reference size ${reference}. Each mat is ${panelWIn} × ${panelHIn} in, with a 1 in border on every side around the visible opening. Four 0.125 in guide holes per mat, centers 0.25 in from panel corners. Red vector lines are cuts, stroke width 0.025 mm. Shared panel edges are included once. Each artwork is inset 0.75 mm from its visible boundary. The preview's color fills are omitted.</desc>${paths}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${reference}" data-scale="100%"><title>Voronoi Web Fabricator Sheet</title><desc>Reference size ${reference}. Each mat is ${panelWIn} × ${panelHIn} in, with a 1 in border on every side around the visible opening. Four 0.125 in guide holes per mat, centers 0.25 in from panel corners. Red vector lines are cuts, stroke width 0.025 mm. Shared panel edges are included once. Each artwork is inset 0.75 mm from its visible boundary. The preview's color fills are omitted.</desc>${paths}</svg>`;
 }
 
 // ── Wiring ───────────────────────────────────────────────────────
@@ -589,7 +589,7 @@ function updateAttractorControls() {
 document.getElementById('s_attractors').addEventListener('change',updateAttractorControls);
 updateAttractorControls();
 document.getElementById('btn_svg').onclick = () => {
-  Fab.downloadTextFile(buildSvg(),'neural-dynamics-fabricator-sheet.svg','image/svg+xml');
+  Fab.downloadTextFile(buildSvg(),'voronoi-web-generator-fabricator.svg','image/svg+xml');
 };
 updateFabricationLayout();
 </script>

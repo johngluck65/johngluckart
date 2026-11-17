@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Voronoi Web Generator</title>
+<title>Voronoi Image Web</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -83,7 +83,7 @@
 </style>
 </head>
 <body>
-<h1>Voronoi Web Generator</h1>
+<h1>Voronoi Image Web</h1>
 <div id="fullscreen_wrap">
   <div class="ctrl"><label for="s_preview_fit">preview size</label><select id="s_preview_fit"><option value="square">square</option><option value="screen" selected>fit to screen</option></select></div>
   <button id="btn_fullscreen" type="button">⛶ Open full-screen view</button>
@@ -195,7 +195,7 @@ const embeddedBrowser=(typeof navigator!=='undefined'&&/Electron|Codex/i.test(na
 let previewWindow=null,previewReady=false,previewSyncPending=false;
 if(previewOnly) {
   document.body.classList.add('preview-only');
-  document.title='Voronoi Web Generator · Full-screen view';
+  document.title='Voronoi Image Web · Full-screen view';
   window.addEventListener('message',event=>{
     if(event.source===window.opener&&event.data?.type==='voronoi-preview-frame')
       document.getElementById('preview_window_image').src=event.data.image;
@@ -1420,8 +1420,8 @@ document.getElementById('photo_upload').onchange=event=>{
 document.getElementById('btn_clear_photo').onclick=()=>clearBackingPhoto();
 document.getElementById('s_photo_scale').onchange=draw;
 const downloadSvg=(markup,filename)=>Fab.downloadTextFile(markup,filename,'image/svg+xml');
-document.getElementById('btn_svg').onclick=()=>downloadSvg(buildSvg(false),'voronoi-web-generator-fabricator.svg');
-document.getElementById('btn_svg_preview').onclick=()=>downloadSvg(buildSvg(true),'voronoi-web-generator-black-preview.svg');
+document.getElementById('btn_svg').onclick=()=>downloadSvg(buildSvg(false),'voronoi-image-web-fabricator.svg');
+document.getElementById('btn_svg_preview').onclick=()=>downloadSvg(buildSvg(true),'voronoi-image-web-black-preview.svg');
 ['s_count'].forEach(id=>{
   const el=document.getElementById(id), key=id.split('_')[1];
   el.oninput=()=>{clearManualEdits();document.getElementById('v_'+key).textContent=el.value;generate();};

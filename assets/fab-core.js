@@ -1,13 +1,15 @@
 /*
- * Shared fabrication helpers for the Voronoi and Neural Dynamics generators.
+ * Shared fabrication helpers for the Voronoi Web Generator and Voronoi Image
+ * Web.
  *
  * Only leaf primitives live here: units, the seeded PRNG, polygon math, sheet
  * packing, and a download helper. Each generator keeps its own geometry,
  * preview, and SVG export, because those differ by design:
  *
- *   Voronoi          sheet SVG with shared panel edges, data-pattern-seeds,
- *                    per-panel art offsets, and a black-preview variant
- *   Neural Dynamics  mat-based sheet SVG with softness-driven roundness
+ *   Voronoi Web Generator  mat-based sheet SVG with softness-driven roundness
+ *   Voronoi Image Web      sheet SVG with shared panel edges,
+ *                          data-pattern-seeds, per-panel art offsets, and a
+ *                          black-preview variant
  *
  * Load this file before the generator's own script.
  */
