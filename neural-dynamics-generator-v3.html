@@ -96,6 +96,17 @@
   <select id="s_opening" hidden></select>
   <div hidden><span id="layout_info"></span><span id="mat_info"></span><span id="size_details"></span><span id="cost_info"></span></div>
   <hr class="divider">
+  <p class="section-label">screen size</p>
+  <div class="ctrl">
+    <label for="s_device">screen</label>
+    <select id="s_device">
+      <option value="phone">phone · 9:19.5 portrait</option>
+      <option value="tablet">tablet · 3:4 portrait</option>
+      <option value="desktop" selected>desktop · 16:9 landscape</option>
+    </select>
+  </div>
+  <p class="note">The cut piece is the artwork itself — no mat opening. Starts at the shape of the device you open it on.</p>
+  <hr class="divider">
   <p class="section-label">arrangement</p>
   <div class="ctrl">
     <label>layout</label>
@@ -180,7 +191,7 @@
     <button id="btn_svg_preview">⬇ Black preview SVG</button>
   </div>
   <p class="note">The black preview SVG is for viewing only. Use Fabricator SVG for cutting.</p>
-  <p class="note">The sheet is sized from the selected frame and paper stock; shared panel edges are cut once.</p>
+  <p class="note">The sheet is sized from the screen preset; shared panel edges are cut once.</p>
 
 </div>
 
@@ -339,13 +350,26 @@ function borderPx() {
   const borderIn=Math.min(0.55,Math.max(0.30,designShortSide*0.08));
   return borderIn*PPI;
 }
+// Screen presets. The Voronoi Image Web has no mat opening: the cut piece is
+// the artwork, so a preset sets the whole panel to the screen's shape. Only
+// the aspect ratio comes from the device; the inch sizes keep a piece that is
+// practical to cut and hand frame.
+const DEVICE_PRESETS = [
+  {key:'phone',   label:'phone',   w:4.5, h:9.75},
+  {key:'tablet',  label:'tablet',  w:6,   h:8},
+  {key:'desktop', label:'desktop', w:8,   h:4.5}
+];
+function devicePreset() {
+  const select=document.getElementById('s_device');
+  return DEVICE_PRESETS.find(preset=>preset.key===(select?select.value:''))||DEVICE_PRESETS[2];
+}
 function openingDimensions() {
-  const option=FRAMING_OPTIONS[+document.getElementById('s_opening').value]||FRAMING_OPTIONS[0];
-  return {w:option.artW,h:option.artH};
+  const preset=devicePreset();
+  return {w:preset.w,h:preset.h};
 }
 function panelDimensions() {
-  const option=FRAMING_OPTIONS[+document.getElementById('s_opening').value]||FRAMING_OPTIONS[0];
-  return {w:option.frameW,h:option.frameH,matW:option.windowW,matH:option.windowH,customFrame:option.customFrame};
+  const preset=devicePreset();
+  return {w:preset.w,h:preset.h,matW:preset.w,matH:preset.h,customFrame:true};
 }
 
 function smallBedFits(w,h) { return (w<=32&&h<=18)||(w<=18&&h<=32); }
@@ -389,8 +413,8 @@ function prepareLayout() {
   sheetW=Math.round(stockWIn*PPI); sheetH=Math.round(stockHIn*PPI);
   canvas.width=Math.max(1,Math.round(W)); canvas.height=Math.max(1,Math.round(H));
   applyPreviewSizing();
-  document.getElementById('layout_info').textContent=`${panel.customFrame?'Custom':'Standard'} frame size: ${panelWIn} × ${panelHIn} in.`;
-  document.getElementById('mat_info').textContent=`Mat board: ${panelWIn} × ${panelHIn} in${panel.customFrame?' · custom frame/mat combination':''} · window ${panel.matW} × ${panel.matH} in · fits artwork ${designWIn} × ${designHIn} in.`;
+  document.getElementById('layout_info').textContent=`${devicePreset().label} screen · cut piece ${panelWIn} × ${panelHIn} in.`;
+  document.getElementById('mat_info').textContent=`No mat opening: the artwork fills the whole ${designWIn} × ${designHIn} in cut piece.`;
   document.getElementById('size_details').textContent=`Minimum standard paper size: ${stockWIn} × ${stockHIn} in (${stock.label}).`;
   document.getElementById('cost_info').textContent='Estimated laser time will appear after the cut pattern is generated.';
 }
@@ -1187,7 +1211,7 @@ function buildSvg(blackPreview=false) {
   const previewBackground=blackPreview?`<rect x="0" y="0" width="${sheetW}" height="${sheetH}" fill="#000000" data-view-only="not-for-cutting"/>`:'';
   const previewWarning=blackPreview?' VIEW ONLY: the black background is not cut geometry. Do not send this preview file to the fabricator.':'';
   const patternSeeds=designs.map(design=>design.seed).join(',');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${stockWIn} x ${stockHIn} in" data-pattern-seeds="${patternSeeds}"><desc>${previewWarning} ${designs.length} cut panels for ${opening.w} x ${opening.h} inch visible art areas. Each whole panel measures ${panelWIn.toFixed(3)} x ${panelHIn.toFixed(3)} inches, with art centered at ${artXIn.toFixed(3)}, ${artYIn.toFixed(3)} inches inside each panel. Four ${GUIDE_HOLE_DIAMETER_IN} inch guide holes per panel have centers ${GUIDE_HOLE_OFFSET_IN} inch from the corners. Red geometry is cut; shared panel boundaries are included once. Fixed minimum web width: ${MIN_WEB_WIDTH_MM} mm.</desc>${previewBackground}${paths}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${stockWIn} x ${stockHIn} in" data-pattern-seeds="${patternSeeds}"><desc>${previewWarning} ${designs.length} cut panels for ${opening.w} x ${opening.h} inch screen-shaped pieces. There is no mat opening: the artwork fills each ${panelWIn.toFixed(3)} x ${panelHIn.toFixed(3)} inch panel. Four ${GUIDE_HOLE_DIAMETER_IN} inch guide holes per panel have centers ${GUIDE_HOLE_OFFSET_IN} inch from the corners. Red geometry is cut; shared panel boundaries are included once. Fixed minimum web width: ${MIN_WEB_WIDTH_MM} mm.</desc>${previewBackground}${paths}</svg>`;
 }
 
 function copyManualOverrides(source=manualSeedOverrides) {
@@ -1389,6 +1413,9 @@ document.getElementById('s_opening').onchange=()=>{
   densityAreaIn2=nextArea;
   generate();
 };
+// The screen preset sets the piece shape, so keep the cell density per square
+// inch steady when the aspect changes.
+document.getElementById('s_device').onchange=()=>document.getElementById('s_opening').onchange();
 document.getElementById('s_background').onchange=()=>{
   updateBackgroundControls();
   if(document.getElementById('s_background').value==='photo'&&!backingPhoto)
@@ -1480,6 +1507,10 @@ document.getElementById('btn_undo_seed').onclick=undoManualSeedEdit;
 updatePoissonCenterVisibility();
 updateBackgroundControls();
 if(!previewOnly) {
+  // Start from the shape of the device being used. The selector still
+  // overrides it, so a phone can preview a desktop piece and vice versa.
+  const deviceSelect=document.getElementById('s_device');
+  deviceSelect.value=window.innerWidth<640?'phone':window.innerWidth<1100?'tablet':'desktop';
   previewSizing.onchange=applyPreviewSizing;
   applyPreviewSizing();
   generate();
