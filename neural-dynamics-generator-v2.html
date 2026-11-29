@@ -79,9 +79,11 @@
   <p class="note">Each panel gets a different repeatable pattern derived from this seed.</p>
   <hr class="divider">
   <p class="section-label">localized density attractor</p>
-  <div class="ctrl"><label>attractor count</label><select id="s_attractors"><option value="0">none</option><option value="1" selected>one</option><option value="2">two</option><option value="3">three</option></select></div>
+  <div class="ctrl"><label>attractor count</label><select id="s_attractors"><option value="0">none</option><option value="1" selected>one</option><option value="2">two</option><option value="3">three</option><option value="4">four</option></select></div>
+  <div class="ctrl"><label>attractor placement</label><select id="s_placement"><option value="free" selected>free (position sliders)</option><option value="corners">four corners</option><option value="center">center cluster</option></select></div>
   <div class="ctrl"><label>horizontal position</label><input type="range" id="s_ax" min="10" max="90" value="68"><span id="v_ax">68</span></div>
   <div class="ctrl"><label>vertical position</label><input type="range" id="s_ay" min="10" max="90" value="37"><span id="v_ay">37</span></div>
+  <p class="note">Corners and center place the attractors automatically; the position sliders only apply to free placement. With four free attractors the sliders set the corners of their rectangle.</p>
   <div class="ctrl"><label>density strength</label><input type="range" id="s_strength" min="1" max="10" value="7"><span id="v_strength">7</span></div>
   <div class="ctrl"><label>transition spread</label><input type="range" id="s_spread" min="6" max="35" value="19"><span id="v_spread">19</span></div>
   <hr class="divider">
@@ -170,6 +172,32 @@ function makeSvgGradientDef(key) {
   return `<defs><linearGradient id="pg" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">${stopStr}</linearGradient></defs>`;
 }
 
+// Attractor centres for the current count and placement. `free` keeps the
+// slider-driven arrangement the generator has always used for one to three
+// attractors; four uses the corners of the rectangle the two sliders describe.
+// The presets ignore the sliders and stay clear of the panel edge, so a
+// hotspot is never half cut off.
+function attractorCenters(n, ax, ay, padX, padY, innerW, innerH) {
+  if (n <= 0) return [];
+  const placement = document.getElementById('s_placement').value;
+  if (placement === 'corners') {
+    const inset = Math.min(innerW, innerH) * 0.12;
+    const l = padX + inset, r = W - padX - inset;
+    const t = padY + inset, b = H - padY - inset;
+    return [[l,t],[r,t],[l,b],[r,b]].slice(0, n);
+  }
+  if (placement === 'center') {
+    const radius = Math.min(innerW, innerH) * 0.13;
+    const cx = W / 2, cy = H / 2;
+    return [[cx,cy-radius],[cx+radius,cy],[cx,cy+radius],[cx-radius,cy]].slice(0, n);
+  }
+  if (n === 4) return [[ax,ay],[W-ax,ay],[ax,H-ay],[W-ax,H-ay]];
+  const centers = [[ax, ay]];
+  if (n > 1) centers.push([W-ax, H-ay]);
+  if (n > 2) centers.push([W*.28, H*.72]);
+  return centers;
+}
+
 // ── Seed placement layouts ───────────────────────────────────────
 function generateSeeds() {
   const count = +document.getElementById('s_count').value;
@@ -181,9 +209,7 @@ function generateSeeds() {
   const strength = +document.getElementById('s_strength').value;
   const nAttractors = +document.getElementById('s_attractors').value;
   const layout = document.getElementById('s_layout').value;
-  const centers = nAttractors > 0 ? [[ax, ay]] : [];
-  if (nAttractors > 1) centers.push([W-ax, H-ay]);
-  if (nAttractors > 2) centers.push([W*.28, H*.72]);
+  const centers = attractorCenters(nAttractors, ax, ay, padX, padY, innerW, innerH);
   const peak = 1 + strength * 2.4;
   const hierarchy = +document.getElementById('s_hierarchy').value / 100;
   const contour = +document.getElementById('s_contour').value / 100;
@@ -580,7 +606,7 @@ fullscreenButton.onclick=async()=>{if(document.fullscreenElement===canvas) await
 document.addEventListener('fullscreenchange',()=>{fullscreenButton.textContent=document.fullscreenElement===canvas?'Exit full size view (Esc)':'⛶ Full size view';});
 
 // Geometry controls rebuild the deterministic point field.
-['s_layout','s_count','s_breakup','s_hierarchy','s_contour','s_softness','s_seed','s_attractors','s_ax','s_ay','s_strength','s_spread'].forEach(id => {
+['s_layout','s_count','s_breakup','s_hierarchy','s_contour','s_softness','s_seed','s_attractors','s_placement','s_ax','s_ay','s_strength','s_spread'].forEach(id => {
   const el = document.getElementById(id);
   const value = document.getElementById('v_'+id.slice(2));
   el.oninput = () => { if(value) value.textContent = el.value; generate(); };
@@ -588,9 +614,13 @@ document.addEventListener('fullscreenchange',()=>{fullscreenButton.textContent=d
 });
 function updateAttractorControls() {
   const hasAttractor=+document.getElementById('s_attractors').value>0;
-  ['s_ax','s_ay','s_strength','s_spread'].forEach(id=>{document.getElementById(id).disabled=!hasAttractor;});
+  const free=document.getElementById('s_placement').value==='free';
+  document.getElementById('s_placement').disabled=!hasAttractor;
+  ['s_ax','s_ay'].forEach(id=>{document.getElementById(id).disabled=!hasAttractor||!free;});
+  ['s_strength','s_spread'].forEach(id=>{document.getElementById(id).disabled=!hasAttractor;});
 }
 document.getElementById('s_attractors').addEventListener('change',updateAttractorControls);
+document.getElementById('s_placement').addEventListener('change',updateAttractorControls);
 updateAttractorControls();
 document.getElementById('btn_svg').onclick = () => {
   Fab.downloadTextFile(buildSvg(),'voronoi-web-generator-fabricator.svg','image/svg+xml');
