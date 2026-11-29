@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Voronoi Web Generator</title>
+<title>Voronoi Image Web</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -83,7 +83,7 @@
 </style>
 </head>
 <body>
-<h1>Voronoi Web Generator</h1>
+<h1>Voronoi Image Web</h1>
 <div id="fullscreen_wrap">
   <div class="ctrl"><label for="s_preview_fit">preview size</label><select id="s_preview_fit"><option value="square">square</option><option value="screen" selected>fit to screen</option></select></div>
   <button id="btn_fullscreen" type="button">⛶ Open full-screen view</button>
@@ -95,6 +95,17 @@
 <div class="panel">
   <select id="s_opening" hidden></select>
   <div hidden><span id="layout_info"></span><span id="mat_info"></span><span id="size_details"></span><span id="cost_info"></span></div>
+  <hr class="divider">
+  <p class="section-label">screen size</p>
+  <div class="ctrl">
+    <label for="s_device">screen</label>
+    <select id="s_device">
+      <option value="phone">phone · 9:19.5 portrait</option>
+      <option value="tablet">tablet · 3:4 portrait</option>
+      <option value="desktop" selected>desktop · 16:9 landscape</option>
+    </select>
+  </div>
+  <p class="note">The cut piece is the artwork itself — no mat opening. Starts at the shape of the device you open it on.</p>
   <hr class="divider">
   <p class="section-label">arrangement</p>
   <div class="ctrl">
@@ -173,9 +184,18 @@
     <div class="ctrl"><label for="s_photo_scale">photo size</label><select id="s_photo_scale"><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select></div>
     <p id="photo_note" class="note" aria-live="polite">Upload a photo as the background. Size is relative to the panel.</p>
   </div>
+  <hr class="divider">
+  <p class="section-label">export</p>
+  <div class="btn-row">
+    <button id="btn_svg">⬇ Fabricator SVG</button>
+    <button id="btn_svg_preview">⬇ Black preview SVG</button>
+  </div>
+  <p class="note">The black preview SVG is for viewing only. Use Fabricator SVG for cutting.</p>
+  <p class="note">The sheet is sized from the screen preset; shared panel edges are cut once.</p>
 
 </div>
 
+<script src="assets/fab-core.js"></script>
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
@@ -186,7 +206,7 @@ const embeddedBrowser=(typeof navigator!=='undefined'&&/Electron|Codex/i.test(na
 let previewWindow=null,previewReady=false,previewSyncPending=false;
 if(previewOnly) {
   document.body.classList.add('preview-only');
-  document.title='Voronoi Web Generator · Full-screen view';
+  document.title='Voronoi Image Web · Full-screen view';
   window.addEventListener('message',event=>{
     if(event.source===window.opener&&event.data?.type==='voronoi-preview-frame')
       document.getElementById('preview_window_image').src=event.data.image;
@@ -301,26 +321,25 @@ const MIN_WEB_WIDTH_MM = 1.5;
 const MIN_OPENING_WIDTH_MM = 6;
 const MIN_CUT_INSET_PER_SIDE_MM = MIN_WEB_WIDTH_MM / 2;
 const MAX_CELL_COUNT = 3000;
-const GUIDE_HOLE_DIAMETER_IN = 0.125;
-const GUIDE_HOLE_OFFSET_IN = 0.25;
 const SIZE_GRADIENT = 0;
 const CORNER_ROUNDNESS = 2;
 const OPENING_PACKING = 1;
 const MASTER_PATTERN_SEED = (Math.random()*0x100000000)>>>0;
 const MIN_WEB_JUNCTION_ANGLE = Math.PI/12;
 const MIN_CELL_EDGE_RATIO = 0.025;
-function makeSeededRandom(seed) {
-  let state=seed>>>0;
-  return function() {
-    state=(state+0x6D2B79F5)>>>0;
-    let value=state;
-    value=Math.imul(value^(value>>>15),value|1);
-    value^=value+Math.imul(value^(value>>>7),value|61);
-    return ((value^(value>>>14))>>>0)/4294967296;
-  };
+// Seeded PRNG and polygon math come from assets/fab-core.js. The local names
+// are kept so every call site in this file stays unchanged.
+const { makeSeededRandom, polyToSvgD, polyArea, shrinkPoly, angleAt, fitForSheet } = Fab;
+function drawPoly(pts) { Fab.drawPoly(ctx, pts); }
+// The Voronoi Image Web has no mat, so the solid rim around the web only has
+// to hold the cut: about 2-3 mm on the short side, capped at 1/8 in. The old
+// mat-era border was 0.30-0.55 in, which read as a frame on a piece that is
+// supposed to be nothing but web.
+function borderInFor(shortSide) {
+  return Math.min(0.125,Math.max(0.08,shortSide*0.02));
 }
 function maxCellsForArtArea(w,h) {
-  const borderIn=Math.min(0.55,Math.max(0.30,Math.min(w,h)*0.08));
+  const borderIn=borderInFor(Math.min(w,h));
   const usableWmm=Math.max(0,w-borderIn*2)*25.4;
   const usableHmm=Math.max(0,h-borderIn*2)*25.4;
   // Each cell must leave a six-millimeter opening plus a one-millimeter
@@ -332,38 +351,36 @@ function maxCellsForArtArea(w,h) {
   return Math.max(10,Math.min(MAX_CELL_COUNT,across*down));
 }
 function borderPx() {
-  const designShortSide=Math.min(designWIn,designHIn);
-  const borderIn=Math.min(0.55,Math.max(0.30,designShortSide*0.08));
-  return borderIn*PPI;
+  return borderInFor(Math.min(designWIn,designHIn))*PPI;
+}
+// Seeds are kept further inside than the rim itself. If a seed sits right on
+// the clip band, its cell is sliced to a sliver against the piece edge, so
+// hold half a minimum opening back from the rim.
+function seedPadPx() {
+  return borderPx() + Math.max(4, MIN_OPENING_WIDTH_MM/2*PPI/25.4);
+}
+// Screen presets. The Voronoi Image Web has no mat opening: the cut piece is
+// the artwork, so a preset sets the whole panel to the screen's shape. Only
+// the aspect ratio comes from the device; the inch sizes keep a piece that is
+// practical to cut and hand frame.
+const DEVICE_PRESETS = [
+  {key:'phone',   label:'phone',   w:4.5, h:9.75},
+  {key:'tablet',  label:'tablet',  w:6,   h:8},
+  {key:'desktop', label:'desktop', w:8,   h:4.5}
+];
+function devicePreset() {
+  const select=document.getElementById('s_device');
+  return DEVICE_PRESETS.find(preset=>preset.key===(select?select.value:''))||DEVICE_PRESETS[2];
 }
 function openingDimensions() {
-  const option=FRAMING_OPTIONS[+document.getElementById('s_opening').value]||FRAMING_OPTIONS[0];
-  return {w:option.artW,h:option.artH};
+  const preset=devicePreset();
+  return {w:preset.w,h:preset.h};
 }
 function panelDimensions() {
-  const option=FRAMING_OPTIONS[+document.getElementById('s_opening').value]||FRAMING_OPTIONS[0];
-  return {w:option.frameW,h:option.frameH,matW:option.windowW,matH:option.windowH,customFrame:option.customFrame};
+  const preset=devicePreset();
+  return {w:preset.w,h:preset.h,matW:preset.w,matH:preset.h,customFrame:true};
 }
-function fitForSheet(pieceW, pieceH, stockW, stockH) {
-  const margin = 0.125, gap = 0;
-  let best = null;
-  for (const rotated of [false]) {
-    const w = pieceW, h = pieceH;
-    const usableW = stockW - margin*2, usableH = stockH - margin*2;
-    const cols = Math.max(0, Math.floor((usableW + gap + 1e-9) / (w + gap)));
-    const rows = Math.max(0, Math.floor((usableH + gap + 1e-9) / (h + gap)));
-    const count = cols * rows;
-    if (!best || count > best.count) best = {rotated,w,h,cols,rows,count};
-  }
-  if (!best || best.count < 1) return {count:0,positions:[]};
-  const totalW = best.cols*best.w + (best.cols-1)*gap;
-  const totalH = best.rows*best.h + (best.rows-1)*gap;
-  const x0 = (stockW-totalW)/2, y0 = (stockH-totalH)/2;
-  const positions=[];
-  for(let row=0;row<best.rows;row++) for(let col=0;col<best.cols;col++)
-    positions.push({x:x0+col*(best.w+gap),y:y0+row*(best.h+gap),rotated:best.rotated});
-  return {...best,positions};
-}
+
 function smallBedFits(w,h) { return (w<=32&&h<=18)||(w<=18&&h<=32); }
 function selectStock(pieceW,pieceH) {
   const halfLayout=fitForSheet(pieceW,pieceH,SHEETS.half.w,SHEETS.half.h);
@@ -405,8 +422,8 @@ function prepareLayout() {
   sheetW=Math.round(stockWIn*PPI); sheetH=Math.round(stockHIn*PPI);
   canvas.width=Math.max(1,Math.round(W)); canvas.height=Math.max(1,Math.round(H));
   applyPreviewSizing();
-  document.getElementById('layout_info').textContent=`${panel.customFrame?'Custom':'Standard'} frame size: ${panelWIn} × ${panelHIn} in.`;
-  document.getElementById('mat_info').textContent=`Mat board: ${panelWIn} × ${panelHIn} in${panel.customFrame?' · custom frame/mat combination':''} · window ${panel.matW} × ${panel.matH} in · fits artwork ${designWIn} × ${designHIn} in.`;
+  document.getElementById('layout_info').textContent=`${devicePreset().label} screen · cut piece ${panelWIn} × ${panelHIn} in.`;
+  document.getElementById('mat_info').textContent=`No mat opening: the artwork fills the whole ${designWIn} × ${designHIn} in cut piece.`;
   document.getElementById('size_details').textContent=`Minimum standard paper size: ${stockWIn} × ${stockHIn} in (${stock.label}).`;
   document.getElementById('cost_info').textContent='Estimated laser time will appear after the cut pattern is generated.';
 }
@@ -456,7 +473,7 @@ function generateSeeds(random) {
   const jitter = 0.30;
 
   seeds = [];
-  const pad = borderPx() + 4;
+  const pad = seedPadPx();
 
   if (layout === 'random') {
     for (let i = 0; i < count; i++) {
@@ -621,7 +638,7 @@ function applySeedDistribution() {
   if(contrast<=0||!seeds.length) return;
   const angle=(+document.getElementById('s_seed_direction').value||0)*Math.PI/180;
   const ux=Math.cos(angle),uy=Math.sin(angle),cx=W/2,cy=H/2;
-  const pad=borderPx()+4;
+  const pad=seedPadPx();
   const extent=Math.max(1,Math.abs(ux)*(W/2-pad)+Math.abs(uy)*(H/2-pad));
   for(let i=0;i<seeds.length;i++) {
     const [x,y]=seeds[i];
@@ -632,14 +649,7 @@ function applySeedDistribution() {
   }
 }
 
-function polyArea(pts) {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const [x1,y1] = pts[i], [x2,y2] = pts[(i+1)%pts.length];
-    a += x1*y2 - x2*y1;
-  }
-  return Math.abs(a) / 2;
-}
+
 
 // Lloyd relaxation: repeatedly move each seed to its own cell's centroid
 // and recompute. This is the standard fix for slivers/needles in a
@@ -780,11 +790,7 @@ function repairSliverSeeds(targetCount=seeds.length) {
 }
 
 // ── Polygon operations ───────────────────────────────────────────
-function shrinkPoly(pts, factor) {
-  const cx = pts.reduce((s,p)=>s+p[0],0)/pts.length;
-  const cy = pts.reduce((s,p)=>s+p[1],0)/pts.length;
-  return pts.map(([x,y])=>[cx+(x-cx)*factor, cy+(y-cy)*factor]);
-}
+
 
 // Corner fillet: target-radius based, not a flat edge fraction. A flat
 // fraction (the previous version) caps every corner's cut at the same
@@ -797,13 +803,7 @@ function shrinkPoly(pts, factor) {
 // visual roundness. Where two corners' requests exceed their shared edge,
 // scale both down proportionally, which naturally lets an acute corner
 // claim most of an edge from a neighbor that barely needed its share.
-function angleAt(prev, cur, next) {
-  const v1x = prev[0]-cur[0], v1y = prev[1]-cur[1];
-  const v2x = next[0]-cur[0], v2y = next[1]-cur[1];
-  const dot = v1x*v2x + v1y*v2y;
-  const cross = v1x*v2y - v1y*v2x;
-  return Math.atan2(Math.abs(cross), dot);
-}
+
 
 // Weld near-zero-length edges before rounding. Lloyd relaxation pushes
 // seeds toward even spacing, which occasionally makes 4+ points nearly
@@ -867,18 +867,9 @@ function roundCorners(pts, roundness, segs = 12) {
   return out.length>=3?out:pts;
 }
 
-function drawPoly(pts) {
-  ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-  ctx.closePath();
-}
 
-function polyToSvgD(pts) {
-  let d = `M${pts[0][0].toFixed(4)},${pts[0][1].toFixed(4)}`;
-  for (let i = 1; i < pts.length; i++) d += `L${pts[i][0].toFixed(4)},${pts[i][1].toFixed(4)}`;
-  return d + 'Z';
-}
+
+
 
 // ── Compute a physical inset from size gradient + packing ─────────
 // Gradient adds a position-dependent inset even at maximum packing, so its
@@ -945,20 +936,9 @@ function safeCellShape(i, gradient, packBias, roundness) {
   const pts = polygons[i];
   if (!pts || pts.length < 3) return null;
   const [sx, sy] = seeds[i];
-  const cx = pts.reduce((sum, p) => sum + p[0], 0) / pts.length;
-  const cy = pts.reduce((sum, p) => sum + p[1], 0) / pts.length;
-  let minInsetRadius = Infinity;
-  for (let j = 0; j < pts.length; j++) {
-    const a = pts[j], b = pts[(j + 1) % pts.length];
-    const edgeLength = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (edgeLength < 1e-9) continue;
-    const distance = Math.abs((b[0]-a[0])*(cy-a[1]) - (b[1]-a[1])*(cx-a[0])) / edgeLength;
-    minInsetRadius = Math.min(minInsetRadius, distance);
-  }
   const clearance = MIN_CUT_INSET_PER_SIDE_MM * PPI / 25.4;
   const styleInset=cellInsetMm(sx,sy,gradient,packBias)*PPI/25.4;
   const insetDistance=clearance+styleInset;
-  if (!Number.isFinite(minInsetRadius) || minInsetRadius <= insetDistance) return null;
   // Merge near-zero Voronoi edges before constructing offset normals. If they
   // are welded only after offsetting, unstable normals can leave a cut path
   // closer than the requested clearance and create endpoint specks.
@@ -988,6 +968,13 @@ function safeCellShape(i, gradient, packBias, roundness) {
     return waveMode==='off'||waveCycles===0?0:waveAmplitude*(0.5+0.5*wave)*PPI/25.4;
   });
   const minOpeningArea=Math.pow(MIN_OPENING_WIDTH_MM*PPI/25.4,2);
+  const shapeAtInset=insetMm=>{
+    const edgeInsets=edgeAdditions.map(extra=>Math.max(0,insetMm)+extra);
+    const inset=insetConvexPolygon(cleanCell,edgeInsets);
+    if(!inset) return null;
+    const rounded=roundCorners(weldShortEdges(inset),roundness);
+    return rounded&&rounded.length>=3?rounded:null;
+  };
   const shapeAtScale=scale=>{
     const edgeInsets=edgeAdditions.map(extra=>insetDistance+extra*scale);
     const inset=insetConvexPolygon(cleanCell,edgeInsets);
@@ -1002,12 +989,23 @@ function safeCellShape(i, gradient, packBias, roundness) {
   // reduce only this cell's wave strength until it fits. The base inset is
   // never scaled, so every side still retains the required minimum web.
   let low=0,high=1,best=shapeAtScale(0);
-  if(!isLargeEnough(best)) return null;
-  for(let pass=0;pass<12;pass++) {
-    const mid=(low+high)/2,candidate=shapeAtScale(mid);
-    if(isLargeEnough(candidate)){low=mid;best=candidate;} else high=mid;
+  if(isLargeEnough(best)) {
+    for(let pass=0;pass<12;pass++) {
+      const mid=(low+high)/2,candidate=shapeAtScale(mid);
+      if(isLargeEnough(candidate)){low=mid;best=candidate;} else high=mid;
+    }
+    return best;
   }
-  return best;
+  // The requested inset cannot fit this cell. Keep the opening instead of
+  // dropping it: thin the inset toward zero, then fall back to the cell's own
+  // web outline. These cells can end up with less than the 0.75 mm target web,
+  // but no seed disappears from the design.
+  for(const fraction of [0.5,0.25,0]) {
+    const thin=shapeAtInset(insetDistance*fraction);
+    if(thin) return thin;
+  }
+  const welded=weldShortEdges(pts);
+  return welded.length>=3?welded:null;
 }
 
 // One acceptance rule for initial cells and local-fill candidates. It checks
@@ -1089,47 +1087,31 @@ function estimateLaserMinutes() {
   };
   for(const design of designs) {
     lengthMm+=2*(panelWIn+panelHIn)*25.4; pathCount++;
-    lengthMm+=4*Math.PI*GUIDE_HOLE_DIAMETER_IN*25.4; pathCount+=4;
     for(const cutout of design.cutouts) addPolyline(cutout);
   }
   const seconds=lengthMm/18+pathCount*0.35+45;
   return Math.max(1,Math.ceil(seconds/60));
 }
 
-function drawGuideHoles(lineMode) {
-  const offset=GUIDE_HOLE_OFFSET_IN*PPI;
-  const radius=(GUIDE_HOLE_DIAMETER_IN/2)*PPI;
-  const centers=[[offset,offset],[panelWIn*PPI-offset,offset],
-    [offset,panelHIn*PPI-offset],[panelWIn*PPI-offset,panelHIn*PPI-offset]];
-  ctx.beginPath();
-  for(const [x,y] of centers) {
-    ctx.moveTo(x+radius,y);
-    ctx.arc(x,y,radius,0,Math.PI*2);
-  }
-  if(lineMode) { ctx.strokeStyle='#111'; ctx.lineWidth=0.025*PPI/25.4; ctx.stroke(); }
-  else { ctx.fillStyle='#000'; ctx.fill(); }
-}
-
 function draw() {
   const cellColor=cellFills.black;
-  // Crop tightly to the cut geometry so the preview has no panel perimeter
-  // or unused sheet area. This changes only the view, not the physical paths.
+  // Frame the whole piece. There is no mat on this generator: the panel is
+  // the artwork, so the preview is the cut rectangle and nothing else. The
+  // earlier tight crop to the cut geometry changed the scale a layout was
+  // read at (cells rendered ~2.7x larger), so the same point field no longer
+  // looked like the original generator's output. View change only; the
+  // physical paths are untouched.
   const design=designs[0];
   if(!design) return;
-  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
-  for(const shape of design.cutouts) if(shape) for(const [x,y] of shape) {
-    minX=Math.min(minX,x);minY=Math.min(minY,y);
-    maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
-  }
-  if(!Number.isFinite(minX)) return;
-  const viewW=Math.max(1,Math.ceil(maxX-minX)),viewH=Math.max(1,Math.ceil(maxY-minY));
+  const viewW=Math.max(1,Math.round(panelWIn*PPI));
+  const viewH=Math.max(1,Math.round(panelHIn*PPI));
   if(canvas.width!==viewW) canvas.width=viewW;
   if(canvas.height!==viewH) canvas.height=viewH;
   applyPreviewSizing();
   ctx.clearRect(0,0,viewW,viewH);
   if(document.getElementById('s_background').value==='photo'&&backingPhoto) drawPhotoInPanel();
   else {ctx.fillStyle=makeUserGradient(viewW,viewH);ctx.fillRect(0,0,viewW,viewH);}
-  ctx.save();ctx.translate(-minX,-minY);
+  ctx.save();ctx.translate(Math.round(artXIn*PPI),Math.round(artYIn*PPI));
   for(let i=0;i<design.cutouts.length;i++) {
     const shape=design.cutouts[i];
     if(!shape) continue;
@@ -1208,11 +1190,6 @@ function buildSvg(blackPreview=false) {
     const x=pos.x*PPI, y=pos.y*PPI;
     const transform=pos.rotated ? `translate(${(pos.x+panelHIn)*PPI} ${y}) rotate(90)` : `translate(${x} ${y})`;
     let part='';
-    const guideR=(GUIDE_HOLE_DIAMETER_IN/2)*PPI,guideO=GUIDE_HOLE_OFFSET_IN*PPI;
-    const guideCenters=[[guideO,guideO],[panelWIn*PPI-guideO,guideO],
-      [guideO,panelHIn*PPI-guideO],[panelWIn*PPI-guideO,panelHIn*PPI-guideO]];
-    for(const [gx,gy] of guideCenters)
-      part+=`<circle cx="${gx}" cy="${gy}" r="${guideR}" fill="none" stroke="#FF0000" stroke-width="0.025mm"/>`;
     part+=`<g transform="translate(${artXIn*PPI} ${artYIn*PPI})">`;
     for(const shape of design.cutouts) {
       if(shape){const d=polyToSvgD(shape);if(d)part+=`<path d="${d}" fill="none" stroke="#FF0000" stroke-width="0.025mm"/>`;}
@@ -1224,7 +1201,7 @@ function buildSvg(blackPreview=false) {
   const previewBackground=blackPreview?`<rect x="0" y="0" width="${sheetW}" height="${sheetH}" fill="#000000" data-view-only="not-for-cutting"/>`:'';
   const previewWarning=blackPreview?' VIEW ONLY: the black background is not cut geometry. Do not send this preview file to the fabricator.':'';
   const patternSeeds=designs.map(design=>design.seed).join(',');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${stockWIn} x ${stockHIn} in" data-pattern-seeds="${patternSeeds}"><desc>${previewWarning} ${designs.length} cut panels for ${opening.w} x ${opening.h} inch visible art areas. Each whole panel measures ${panelWIn.toFixed(3)} x ${panelHIn.toFixed(3)} inches, with art centered at ${artXIn.toFixed(3)}, ${artYIn.toFixed(3)} inches inside each panel. Four ${GUIDE_HOLE_DIAMETER_IN} inch guide holes per panel have centers ${GUIDE_HOLE_OFFSET_IN} inch from the corners. Red geometry is cut; shared panel boundaries are included once. Fixed minimum web width: ${MIN_WEB_WIDTH_MM} mm.</desc>${previewBackground}${paths}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${stockWIn} x ${stockHIn} in" data-pattern-seeds="${patternSeeds}"><desc>${previewWarning} ${designs.length} cut panels for ${opening.w} x ${opening.h} inch screen-shaped pieces. There is no mat opening: the artwork fills each ${panelWIn.toFixed(3)} x ${panelHIn.toFixed(3)} inch panel. Red geometry is cut, with no guide holes; shared panel boundaries are included once. Fixed minimum web width: ${MIN_WEB_WIDTH_MM} mm.</desc>${previewBackground}${paths}</svg>`;
 }
 
 function copyManualOverrides(source=manualSeedOverrides) {
@@ -1259,7 +1236,7 @@ function panelAt(clientX,clientY) {
 function artPointForPanel(panelPoint,clampToArt=false) {
   let x=panelPoint.x-artXIn*PPI,y=panelPoint.y-artYIn*PPI;
   if(clampToArt) {
-    const inset=borderPx()+4;
+    const inset=seedPadPx();
     x=Math.max(inset,Math.min(W-inset,x));
     y=Math.max(inset,Math.min(H-inset,y));
   }
@@ -1345,7 +1322,7 @@ function handleManualClick(event) {
   const list=designs[hit.index].seeds.map(([x,y])=>[x,y]);
   const point=artPointForPanel(hit.panel);
   if(mode==='add') {
-    const edge=borderPx()+4;
+    const edge=seedPadPx();
     if(point.x<edge||point.y<edge||point.x>W-edge||point.y>H-edge) {
       document.getElementById('manual_note').textContent='Add seeds inside the art area, clear of its structural border.';draw();return;
     }
@@ -1426,6 +1403,9 @@ document.getElementById('s_opening').onchange=()=>{
   densityAreaIn2=nextArea;
   generate();
 };
+// The screen preset sets the piece shape, so keep the cell density per square
+// inch steady when the aspect changes.
+document.getElementById('s_device').onchange=()=>document.getElementById('s_opening').onchange();
 document.getElementById('s_background').onchange=()=>{
   updateBackgroundControls();
   if(document.getElementById('s_background').value==='photo'&&!backingPhoto)
@@ -1463,6 +1443,9 @@ document.getElementById('photo_upload').onchange=event=>{
 };
 document.getElementById('btn_clear_photo').onclick=()=>clearBackingPhoto();
 document.getElementById('s_photo_scale').onchange=draw;
+const downloadSvg=(markup,filename)=>Fab.downloadTextFile(markup,filename,'image/svg+xml');
+document.getElementById('btn_svg').onclick=()=>downloadSvg(buildSvg(false),'voronoi-image-web-fabricator.svg');
+document.getElementById('btn_svg_preview').onclick=()=>downloadSvg(buildSvg(true),'voronoi-image-web-black-preview.svg');
 ['s_count'].forEach(id=>{
   const el=document.getElementById(id), key=id.split('_')[1];
   el.oninput=()=>{clearManualEdits();document.getElementById('v_'+key).textContent=el.value;generate();};
@@ -1514,6 +1497,10 @@ document.getElementById('btn_undo_seed').onclick=undoManualSeedEdit;
 updatePoissonCenterVisibility();
 updateBackgroundControls();
 if(!previewOnly) {
+  // Start from the shape of the device being used. The selector still
+  // overrides it, so a phone can preview a desktop piece and vice versa.
+  const deviceSelect=document.getElementById('s_device');
+  deviceSelect.value=window.innerWidth<640?'phone':window.innerWidth<1100?'tablet':'desktop';
   previewSizing.onchange=applyPreviewSizing;
   applyPreviewSizing();
   generate();

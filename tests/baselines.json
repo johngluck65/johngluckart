@@ -1,0 +1,10 @@
+{
+  "_comment": "V2 is gated on a hash because its geometry and export are stable. V3 is checked by invariants instead, since its design changes often. When a V2 change is intentional, update svgHash and svgBytes here in the same commit.",
+  "v2": {
+    "sheetIn": [30, 22],
+    "panelsAt6x6": 12,
+    "canvas": [3000, 2200],
+    "svgBytes": 2875485,
+    "svgHash": "bddad504303f9e0c1f0c5615161093e13072fb4567d69c3ff19cbdf2577dfd61"
+  }
+}
