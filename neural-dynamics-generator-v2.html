@@ -58,6 +58,7 @@
   .ctrl { display: flex; align-items: center; gap: 12px; }
   .ctrl label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #888; width: 148px; flex-shrink: 0; }
   .ctrl input[type=range] { flex: 1; accent-color: #F5C800; }
+  .ctrl input[type=range]:focus-visible { outline: 2px solid #F5C800; outline-offset: 3px; border-radius: 3px; }
   .ctrl span { font-size: 13px; font-weight: bold; color: #F5C800; min-width: 30px; text-align: right; }
   .ctrl select {
     flex: 1; background: #333; color: #e8e8e0; border: 1px solid #444;
@@ -653,6 +654,7 @@ updateAttractorControls();
 document.getElementById('btn_svg').onclick = () => {
   Fab.downloadTextFile(buildSvg(),'voronoi-web-generator-fabricator.svg','image/svg+xml');
 };
+Fab.enableRangeKeyboard(document);
 updateFabricationLayout();
 </script>
 </body>

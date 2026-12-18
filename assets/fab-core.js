@@ -120,6 +120,49 @@
     return (GUIDE_HOLE_DIAMETER_IN / 2) * ppi;
   }
 
+  // Range sliders: clicking a control row selects its slider (so the row's
+  // label or value readout works as a click target), and Left/Right arrows
+  // step the selected slider. Browsers usually do this natively, but click
+  // focus and arrow stepping vary across browsers and embedded webviews, so
+  // both are handled explicitly.
+  function enableRangeKeyboard(doc) {
+    doc = doc || document;
+    function rangeFor(node) {
+      if (!node) return null;
+      if (node.tagName === 'INPUT' && node.type === 'range') return node.disabled ? null : node;
+      if (/^(INPUT|SELECT|TEXTAREA|BUTTON|OPTION|A)$/.test(node.tagName)) return null;
+      var row = node.closest ? node.closest('.ctrl') : null;
+      if (!row) return null;
+      var range = row.querySelector('input[type=range]');
+      return range && !range.disabled ? range : null;
+    }
+    doc.addEventListener('mousedown', function (e) {
+      var range = rangeFor(e.target);
+      if (!range) return;
+      // Clicking the label or value readout must not let the browser drop
+      // focus back to <body> before the slider takes it.
+      if (e.target !== range) e.preventDefault();
+      try { range.focus(); } catch (_) {}
+    }, true);
+    doc.addEventListener('keydown', function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      var el = doc.activeElement;
+      if (!el || el.tagName !== 'INPUT' || el.type !== 'range' || el.disabled) return;
+      var forward = e.key === 'ArrowRight' || e.key === 'ArrowUp';
+      var back = e.key === 'ArrowLeft' || e.key === 'ArrowDown';
+      if (!forward && !back) return;
+      e.preventDefault();
+      var step = (Number(el.step) || 1) * (e.shiftKey ? 10 : 1);
+      var min = el.min === '' ? 0 : Number(el.min);
+      var max = el.max === '' ? 100 : Number(el.max);
+      var current = Number(el.value);
+      var next = Math.max(min, Math.min(max, current + (forward ? step : -step)));
+      if (next === current) return;
+      el.value = String(next);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, true);
+  }
+
   // Save text (SVG, HTML, ...) through a temporary object URL.
   function downloadTextFile(text, filename, mime) {
     var url = URL.createObjectURL(new Blob([text], { type: mime || 'text/plain' }));
@@ -145,6 +188,7 @@
     fitForSheet: fitForSheet,
     guideHoleCenters: guideHoleCenters,
     guideHoleRadiusPx: guideHoleRadiusPx,
+    enableRangeKeyboard: enableRangeKeyboard,
     downloadTextFile: downloadTextFile
   };
 })(typeof window !== 'undefined' ? window : this);
