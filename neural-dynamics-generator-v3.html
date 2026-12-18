@@ -63,8 +63,8 @@
   button:hover { opacity: 0.85; }
   #btn_undo_seed { background: #333; color: #e8e8e0; }
   #btn_undo_seed:disabled { opacity: .45; cursor: default; }
-  #btn_clear_photo { flex: 0 0 auto; padding: 6px 12px; background: #333; color: #e8e8e0; }
-  #photo_upload { flex: 1; min-width: 0; color: #aaa; font: 12px Georgia,serif; }
+  #btn_clear_bg_photo, #btn_clear_l1_photo { flex: 0 0 auto; padding: 6px 12px; background: #333; color: #e8e8e0; }
+  #upload_bg, #upload_l1 { flex: 1; min-width: 0; color: #aaa; font: 12px Georgia,serif; }
   .note { font-size: 11px; color: #555; text-align: center; letter-spacing: 0.04em; }
   .help-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
   .help-trigger { flex: 0 0 20px; width: 20px; height: 20px; padding: 0; border: 1px solid #777; border-radius: 50%; color: #ddd; background: #333; font: 12px/18px Georgia,serif; letter-spacing: 0; }
@@ -173,20 +173,33 @@
   <button id="btn_undo_seed" type="button" hidden disabled></button>
   <p id="manual_note" hidden></p>
   <hr class="divider">
-  <p class="section-label">background</p>
-  <div class="ctrl"><label for="s_background">background</label><select id="s_background"><option value="gradient">two-color gradient</option><option value="photo">photo</option></select></div>
-  <div id="gradient_controls">
-    <div class="ctrl"><label for="s_gradient_start">first color</label><input id="s_gradient_start" type="range" min="0" max="360" step="1" value="252"><span id="v_gradient_start" class="colorval">#3B1FA8</span></div>
-    <div class="ctrl"><label for="s_gradient_end">second color</label><input id="s_gradient_end" type="range" min="0" max="360" step="1" value="0"><span id="v_gradient_end" class="colorval">#C42020</span></div>
-    <div class="ctrl"><label for="s_gradient_direction">color direction</label><input id="s_gradient_direction" type="range" min="0" max="360" value="45" step="1"><span id="v_gradient_direction">45°</span></div>
-    <div class="ctrl"><label for="s_gradient_type">gradient shape</label><select id="s_gradient_type"><option value="linear">linear</option><option value="radial">radial</option></select></div>
-    <p class="note">Angle runs from the first color toward the second. In radial mode, it moves the color center around the panel.</p>
+  <p class="section-label">layers</p>
+  <div class="ctrl"><label for="s_bg_fill">background</label><select id="s_bg_fill"><option value="gradient">two-color gradient</option><option value="photo">photo</option></select></div>
+  <div id="bg_gradient_controls">
+    <div class="ctrl"><label for="s_bg_start">first color</label><input id="s_bg_start" type="range" min="0" max="360" step="1" value="220"><span id="v_bg_start" class="colorval">#0B111E</span></div>
+    <div class="ctrl"><label for="s_bg_end">second color</label><input id="s_bg_end" type="range" min="0" max="360" step="1" value="260"><span id="v_bg_end" class="colorval">#1E1136</span></div>
+    <div class="ctrl"><label for="s_bg_direction">color direction</label><input id="s_bg_direction" type="range" min="0" max="360" value="45" step="1"><span id="v_bg_direction">45°</span></div>
+    <div class="ctrl"><label for="s_bg_type">gradient shape</label><select id="s_bg_type"><option value="linear">linear</option><option value="radial">radial</option></select></div>
   </div>
-  <div id="photo_controls" hidden>
-    <div class="ctrl"><label for="photo_upload">photo</label><input id="photo_upload" type="file" accept="image/*"><button id="btn_clear_photo" type="button" disabled>Clear</button></div>
-    <div class="ctrl"><label for="s_photo_scale">photo size</label><select id="s_photo_scale"><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select></div>
-    <p id="photo_note" class="note" aria-live="polite">Upload a photo as the background. Size is relative to the panel.</p>
+  <div id="bg_photo_controls" hidden>
+    <div class="ctrl"><label for="upload_bg">photo</label><input id="upload_bg" type="file" accept="image/*"><button id="btn_clear_bg_photo" type="button" disabled>Clear</button></div>
+    <div class="ctrl"><label for="s_bg_photo_scale">photo size</label><select id="s_bg_photo_scale"><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select></div>
+    <p id="bg_photo_note" class="note" aria-live="polite">Upload a photo to show behind the cut openings. Size is relative to the panel.</p>
   </div>
+
+  <div class="ctrl"><label for="s_l1_fill">layer 1</label><select id="s_l1_fill"><option value="gradient">two-color gradient</option><option value="photo">photo</option></select></div>
+  <div id="l1_gradient_controls">
+    <div class="ctrl"><label for="s_l1_start">first color</label><input id="s_l1_start" type="range" min="0" max="360" step="1" value="252"><span id="v_l1_start" class="colorval">#3B1FA8</span></div>
+    <div class="ctrl"><label for="s_l1_end">second color</label><input id="s_l1_end" type="range" min="0" max="360" step="1" value="0"><span id="v_l1_end" class="colorval">#C42020</span></div>
+    <div class="ctrl"><label for="s_l1_direction">color direction</label><input id="s_l1_direction" type="range" min="0" max="360" value="45" step="1"><span id="v_l1_direction">45°</span></div>
+    <div class="ctrl"><label for="s_l1_type">gradient shape</label><select id="s_l1_type"><option value="linear">linear</option><option value="radial">radial</option></select></div>
+  </div>
+  <div id="l1_photo_controls" hidden>
+    <div class="ctrl"><label for="upload_l1">photo</label><input id="upload_l1" type="file" accept="image/*"><button id="btn_clear_l1_photo" type="button" disabled>Clear</button></div>
+    <div class="ctrl"><label for="s_l1_photo_scale">photo size</label><select id="s_l1_photo_scale"><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select></div>
+    <p id="l1_photo_note" class="note" aria-live="polite">Upload a photo for the paper web. Size is relative to the panel.</p>
+  </div>
+  <p class="note">The background shows through the cut openings; layer 1 is the paper web. Angle runs from the first color toward the second; in radial mode it moves the color center.</p>
   <hr class="divider">
   <p class="section-label">export</p>
   <div class="btn-row">
@@ -265,7 +278,12 @@ let densityAreaIn2 = 4*4;
 let stockWIn = 22, stockHIn = 15, sheetW = 2400, sheetH = 1800;
 let seeds = [], polygons = [], designs = [], packPositions = [], packedLayout = null;
 let manualSeedOverrides = new Map(), manualUndoStack = [], activeManualPanel = 0, activeSeedDrag = null;
-let backingPhoto = null, backingPhotoUrl = null;
+// Each fill layer keeps its own photo, so the background behind the openings
+// and the paper web can use different images.
+const layerPhotos = {
+  bg: { image: null, url: null },
+  l1: { image: null, url: null }
+};
 const SHEETS = {
   half: {w:22, h:15, label:'half sheet · landscape'},
   full: {w:30, h:22, label:'full sheet · landscape'}
@@ -1091,7 +1109,6 @@ function estimateLaserMinutes() {
 }
 
 function draw() {
-  const cellColor=cellFills.black;
   // Frame the whole piece. There is no mat on this generator: the panel is
   // the artwork, so the preview is the cut rectangle and nothing else. The
   // earlier tight crop to the cut geometry changed the scale a layout was
@@ -1106,17 +1123,27 @@ function draw() {
   if(canvas.height!==viewH) canvas.height=viewH;
   applyPreviewSizing();
   ctx.clearRect(0,0,viewW,viewH);
-  if(document.getElementById('s_background').value==='photo'&&backingPhoto) drawPhotoInPanel();
-  else {ctx.fillStyle=makeUserGradient(viewW,viewH);ctx.fillRect(0,0,viewW,viewH);}
-  ctx.save();ctx.translate(Math.round(artXIn*PPI),Math.round(artYIn*PPI));
-  for(let i=0;i<design.cutouts.length;i++) {
-    const shape=design.cutouts[i];
-    if(!shape) continue;
-    const fill=cellColor(design.seeds[i][0],design.seeds[i][1]);
-    if(fill){drawPoly(shape);ctx.fillStyle=fill;ctx.fill();}
-  }
+  // Layer 1 is the paper web and covers the whole panel. The cut openings
+  // clip the background fill, which is the true base behind the paper.
+  paintFillLayer('l1',viewW,viewH);
+  const holes=cutoutClipPath(design,Math.round(artXIn*PPI),Math.round(artYIn*PPI));
+  ctx.save();
+  ctx.clip(holes);
+  paintFillLayer('bg',viewW,viewH);
   ctx.restore();
   schedulePreviewWindowUpdate();
+}
+
+// Combined path of every cut opening, offset into panel coordinates.
+function cutoutClipPath(design,offsetX,offsetY) {
+  const path=new Path2D();
+  for(const shape of design.cutouts) {
+    if(!shape||shape.length<3) continue;
+    path.moveTo(shape[0][0]+offsetX,shape[0][1]+offsetY);
+    for(let i=1;i<shape.length;i++) path.lineTo(shape[i][0]+offsetX,shape[i][1]+offsetY);
+    path.closePath();
+  }
+  return path;
 }
 
 // Gradient targets are hue sliders rather than colour pickers: sweeping a hue
@@ -1132,24 +1159,28 @@ function hueToHex(hue, saturation = 68, lightness = 44) {
   };
   return '#' + channel(0) + channel(8) + channel(4);
 }
-// Keep each target's saturation and lightness at the original picker colours
-// (#3B1FA8 and #C42020), so only the hue moves and the default artwork is
-// unchanged.
+// Keep each target's saturation and lightness fixed, so only the hue moves.
+// Layer 1 keeps the original picker colours (#3B1FA8 and #C42020). The
+// background starts near-black (the old flat black openings) but still has
+// enough saturation that its hue sliders visibly tint it.
 const gradientTargetShade = {
-  s_gradient_start: { saturation: 69, lightness: 39 },
-  s_gradient_end: { saturation: 72, lightness: 45 }
+  s_l1_start: { saturation: 69, lightness: 39 },
+  s_l1_end: { saturation: 72, lightness: 45 },
+  s_bg_start: { saturation: 48, lightness: 8 },
+  s_bg_end: { saturation: 52, lightness: 14 }
 };
 function gradientTarget(id) {
   const shade = gradientTargetShade[id] || { saturation: 68, lightness: 44 };
   return hueToHex(document.getElementById(id).value, shade.saturation, shade.lightness);
 }
 
-function makeUserGradient(width,height) {
-  const first=gradientTarget('s_gradient_start');
-  const second=gradientTarget('s_gradient_end');
-  const angle=(+document.getElementById('s_gradient_direction').value||0)*Math.PI/180;
+// Build one layer's gradient from its own start/end hue, direction, and shape.
+function layerGradient(key,width,height) {
+  const first=gradientTarget(`s_${key}_start`);
+  const second=gradientTarget(`s_${key}_end`);
+  const angle=(+document.getElementById(`s_${key}_direction`).value||0)*Math.PI/180;
   const cx=width/2,cy=height/2;
-  if(document.getElementById('s_gradient_type').value==='radial') {
+  if(document.getElementById(`s_${key}_type`).value==='radial') {
     const radius=Math.hypot(width,height)*0.72;
     const centerShift=radius*0.22;
     const x=cx+Math.cos(angle)*centerShift,y=cy+Math.sin(angle)*centerShift;
@@ -1162,30 +1193,43 @@ function makeUserGradient(width,height) {
   gradient.addColorStop(0,first);gradient.addColorStop(1,second);return gradient;
 }
 
-function drawPhotoInPanel() {
-  if(!backingPhoto?.naturalWidth) return;
-  const targetW=canvas.width,targetH=canvas.height;
-  const percentage=+document.getElementById('s_photo_scale').value;
-  const scale=Math.max(targetW/backingPhoto.naturalWidth,targetH/backingPhoto.naturalHeight)*percentage;
-  const drawW=backingPhoto.naturalWidth*scale,drawH=backingPhoto.naturalHeight*scale;
-  ctx.drawImage(backingPhoto,(targetW-drawW)/2,(targetH-drawH)/2,drawW,drawH);
+// Paint one layer across the whole panel, using its photo when chosen and
+// available, otherwise its gradient. Callers clip first when needed.
+function paintFillLayer(key,width,height) {
+  const photo=layerPhotos[key];
+  if(document.getElementById(`s_${key}_fill`).value==='photo'&&photo.image?.naturalWidth) {
+    drawPhotoInPanel(key,width,height);
+    return;
+  }
+  ctx.fillStyle=layerGradient(key,width,height);
+  ctx.fillRect(0,0,width,height);
 }
 
-function clearBackingPhoto(message='Photo cleared. Showing the standard preview.') {
-  if(backingPhotoUrl) URL.revokeObjectURL(backingPhotoUrl);
-  backingPhotoUrl=null;backingPhoto=null;
-  document.getElementById('photo_upload').value='';
-  document.getElementById('btn_clear_photo').disabled=true;
-  document.getElementById('s_background').value='gradient';
-  document.getElementById('photo_note').textContent=message;
-  updateBackgroundControls();
+function drawPhotoInPanel(key,width,height) {
+  const photo=layerPhotos[key];
+  if(!photo?.image?.naturalWidth) return;
+  const percentage=+document.getElementById(`s_${key}_photo_scale`).value;
+  const scale=Math.max(width/photo.image.naturalWidth,height/photo.image.naturalHeight)*percentage;
+  const drawW=photo.image.naturalWidth*scale,drawH=photo.image.naturalHeight*scale;
+  ctx.drawImage(photo.image,(width-drawW)/2,(height-drawH)/2,drawW,drawH);
+}
+
+function clearLayerPhoto(key,message=`${key==='bg'?'Background':'Layer 1'} photo cleared. Showing the gradient.`) {
+  const photo=layerPhotos[key];
+  if(photo.url) URL.revokeObjectURL(photo.url);
+  photo.url=null;photo.image=null;
+  document.getElementById(`upload_${key}`).value='';
+  document.getElementById(`btn_clear_${key}_photo`).disabled=true;
+  document.getElementById(`s_${key}_fill`).value='gradient';
+  document.getElementById(`${key}_photo_note`).textContent=message;
+  updateFillControls(key);
   draw();
 }
 
-function updateBackgroundControls() {
-  const isPhoto=document.getElementById('s_background').value==='photo';
-  document.getElementById('gradient_controls').hidden=isPhoto;
-  document.getElementById('photo_controls').hidden=!isPhoto;
+function updateFillControls(key) {
+  const isPhoto=document.getElementById(`s_${key}_fill`).value==='photo';
+  document.getElementById(`${key}_gradient_controls`).hidden=isPhoto;
+  document.getElementById(`${key}_photo_controls`).hidden=!isPhoto;
 }
 
 function buildSvg(blackPreview=false) {
@@ -1428,44 +1472,53 @@ document.getElementById('s_opening').onchange=()=>{
 // The screen preset sets the piece shape, so keep the cell density per square
 // inch steady when the aspect changes.
 document.getElementById('s_device').onchange=()=>document.getElementById('s_opening').onchange();
-document.getElementById('s_background').onchange=()=>{
-  updateBackgroundControls();
-  if(document.getElementById('s_background').value==='photo'&&!backingPhoto)
-    document.getElementById('photo_note').textContent='Choose a photo file to use as the background.';
-  draw();
-};
-['s_gradient_start','s_gradient_end'].forEach(id=>{
-  const el=document.getElementById(id);
-  const out=document.getElementById(id==='s_gradient_start'?'v_gradient_start':'v_gradient_end');
-  const sync=()=>{const color=gradientTarget(id);out.textContent=color.toUpperCase();out.style.background=color;};
-  el.oninput=()=>{sync();draw();};
-  sync();
-});
-document.getElementById('s_gradient_direction').oninput=()=>{
-  document.getElementById('v_gradient_direction').textContent=`${document.getElementById('s_gradient_direction').value}°`;
-  draw();
-};
-document.getElementById('s_gradient_type').onchange=draw;
-document.getElementById('photo_upload').onchange=event=>{
-  const file=event.target.files?.[0];
-  if(!file) return;
-  if(!file.type.startsWith('image/')) {clearBackingPhoto('Choose an image file to use as the backing preview.');return;}
-  if(backingPhotoUrl) URL.revokeObjectURL(backingPhotoUrl);
-  backingPhotoUrl=URL.createObjectURL(file);
-  const image=new Image();
-  image.onload=()=>{
-    backingPhoto=image;
-    document.getElementById('s_background').value='photo';
-    updateBackgroundControls();
-    document.getElementById('btn_clear_photo').disabled=false;
-    document.getElementById('photo_note').textContent=`${file.name} · used as the background.`;
+
+// Background and layer 1 each have independent gradient and photo controls.
+const fillLayerKeys=['bg','l1'];
+const fillLayerNames={bg:'background',l1:'layer 1'};
+fillLayerKeys.forEach(key=>{
+  const select=document.getElementById(`s_${key}_fill`);
+  select.onchange=()=>{
+    updateFillControls(key);
+    if(select.value==='photo'&&!layerPhotos[key].image)
+      document.getElementById(`${key}_photo_note`).textContent=`Choose a photo file to use as the ${fillLayerNames[key]}.`;
     draw();
   };
-  image.onerror=()=>clearBackingPhoto('That image could not be opened. Try another photo.');
-  image.src=backingPhotoUrl;
-};
-document.getElementById('btn_clear_photo').onclick=()=>clearBackingPhoto();
-document.getElementById('s_photo_scale').onchange=draw;
+  ['start','end'].forEach(stop=>{
+    const el=document.getElementById(`s_${key}_${stop}`);
+    const out=document.getElementById(`v_${key}_${stop}`);
+    const sync=()=>{const color=gradientTarget(el.id);out.textContent=color.toUpperCase();out.style.background=color;};
+    el.oninput=()=>{sync();draw();};
+    sync();
+  });
+  const direction=document.getElementById(`s_${key}_direction`);
+  direction.oninput=()=>{
+    document.getElementById(`v_${key}_direction`).textContent=`${direction.value}°`;
+    draw();
+  };
+  document.getElementById(`s_${key}_type`).onchange=draw;
+  document.getElementById(`s_${key}_photo_scale`).onchange=draw;
+  document.getElementById(`upload_${key}`).onchange=event=>{
+    const file=event.target.files?.[0];
+    if(!file) return;
+    if(!file.type.startsWith('image/')) {clearLayerPhoto(key,`Choose an image file to use as the ${fillLayerNames[key]}.`);return;}
+    const photo=layerPhotos[key];
+    if(photo.url) URL.revokeObjectURL(photo.url);
+    photo.url=URL.createObjectURL(file);
+    const image=new Image();
+    image.onload=()=>{
+      photo.image=image;
+      select.value='photo';
+      updateFillControls(key);
+      document.getElementById(`btn_clear_${key}_photo`).disabled=false;
+      document.getElementById(`${key}_photo_note`).textContent=`${file.name} · used as the ${fillLayerNames[key]}.`;
+      draw();
+    };
+    image.onerror=()=>clearLayerPhoto(key,'That image could not be opened. Try another photo.');
+    image.src=photo.url;
+  };
+  document.getElementById(`btn_clear_${key}_photo`).onclick=()=>clearLayerPhoto(key);
+});
 const downloadSvg=(markup,filename)=>Fab.downloadTextFile(markup,filename,'image/svg+xml');
 document.getElementById('btn_svg').onclick=()=>downloadSvg(buildSvg(false),'voronoi-image-web-fabricator.svg');
 document.getElementById('btn_svg_preview').onclick=()=>downloadSvg(buildSvg(true),'voronoi-image-web-black-preview.svg');
@@ -1518,7 +1571,7 @@ document.getElementById('s_manual_mode').onchange=()=>{
 };
 document.getElementById('btn_undo_seed').onclick=undoManualSeedEdit;
 updatePoissonCenterVisibility();
-updateBackgroundControls();
+fillLayerKeys.forEach(updateFillControls);
 Fab.enableRangeKeyboard(document);
 if(!previewOnly) {
   // Start from the shape of the device being used. The selector still
