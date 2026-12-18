@@ -176,8 +176,10 @@
   <p class="section-label">layers</p>
   <div class="ctrl"><label for="s_bg_fill">background</label><select id="s_bg_fill"><option value="gradient">two-color gradient</option><option value="photo">photo</option></select></div>
   <div id="bg_gradient_controls">
-    <div class="ctrl"><label for="s_bg_start">first color</label><input id="s_bg_start" type="range" min="0" max="360" step="1" value="220"><span id="v_bg_start" class="colorval">#0B111E</span></div>
+    <div class="ctrl"><label for="s_bg_start">first color</label><input id="s_bg_start" type="range" min="0" max="360" step="1" value="220"><span id="v_bg_start" class="colorval">#071021</span></div>
+    <div class="ctrl"><label for="s_bg_light_start">first brightness</label><input id="s_bg_light_start" type="range" min="0" max="100" step="1" value="8"><span id="v_bg_light_start">8%</span></div>
     <div class="ctrl"><label for="s_bg_end">second color</label><input id="s_bg_end" type="range" min="0" max="360" step="1" value="260"><span id="v_bg_end" class="colorval">#1E1136</span></div>
+    <div class="ctrl"><label for="s_bg_light_end">second brightness</label><input id="s_bg_light_end" type="range" min="0" max="100" step="1" value="14"><span id="v_bg_light_end">14%</span></div>
     <div class="ctrl"><label for="s_bg_direction">color direction</label><input id="s_bg_direction" type="range" min="0" max="360" value="45" step="1"><span id="v_bg_direction">45°</span></div>
     <div class="ctrl"><label for="s_bg_type">gradient shape</label><select id="s_bg_type"><option value="linear">linear</option><option value="radial">radial</option></select></div>
   </div>
@@ -190,7 +192,9 @@
   <div class="ctrl"><label for="s_l1_fill">layer 1</label><select id="s_l1_fill"><option value="gradient">two-color gradient</option><option value="photo">photo</option></select></div>
   <div id="l1_gradient_controls">
     <div class="ctrl"><label for="s_l1_start">first color</label><input id="s_l1_start" type="range" min="0" max="360" step="1" value="252"><span id="v_l1_start" class="colorval">#3B1FA8</span></div>
+    <div class="ctrl"><label for="s_l1_light_start">first brightness</label><input id="s_l1_light_start" type="range" min="0" max="100" step="1" value="39"><span id="v_l1_light_start">39%</span></div>
     <div class="ctrl"><label for="s_l1_end">second color</label><input id="s_l1_end" type="range" min="0" max="360" step="1" value="0"><span id="v_l1_end" class="colorval">#C42020</span></div>
+    <div class="ctrl"><label for="s_l1_light_end">second brightness</label><input id="s_l1_light_end" type="range" min="0" max="100" step="1" value="45"><span id="v_l1_light_end">45%</span></div>
     <div class="ctrl"><label for="s_l1_direction">color direction</label><input id="s_l1_direction" type="range" min="0" max="360" value="45" step="1"><span id="v_l1_direction">45°</span></div>
     <div class="ctrl"><label for="s_l1_type">gradient shape</label><select id="s_l1_type"><option value="linear">linear</option><option value="radial">radial</option></select></div>
   </div>
@@ -199,7 +203,7 @@
     <div class="ctrl"><label for="s_l1_photo_scale">photo size</label><select id="s_l1_photo_scale"><option value="1">100%</option><option value="0.75">75%</option><option value="0.5">50%</option><option value="0.25">25%</option></select></div>
     <p id="l1_photo_note" class="note" aria-live="polite">Upload a photo for the paper web. Size is relative to the panel.</p>
   </div>
-  <p class="note">The background shows through the cut openings; layer 1 is the paper web. Angle runs from the first color toward the second; in radial mode it moves the color center.</p>
+  <p class="note">The background shows through the cut openings; layer 1 is the paper web. Angle runs from the first color toward the second; in radial mode it moves the color center. Brightness sets how dark or light each color is.</p>
   <hr class="divider">
   <p class="section-label">export</p>
   <div class="btn-row">
@@ -1159,25 +1163,25 @@ function hueToHex(hue, saturation = 68, lightness = 44) {
   };
   return '#' + channel(0) + channel(8) + channel(4);
 }
-// Keep each target's saturation and lightness fixed, so only the hue moves.
-// Layer 1 keeps the original picker colours (#3B1FA8 and #C42020). The
-// background starts near-black (the old flat black openings) but still has
-// enough saturation that its hue sliders visibly tint it.
-const gradientTargetShade = {
-  s_l1_start: { saturation: 69, lightness: 39 },
-  s_l1_end: { saturation: 72, lightness: 45 },
-  s_bg_start: { saturation: 48, lightness: 8 },
-  s_bg_end: { saturation: 52, lightness: 14 }
+// Hue and brightness are adjustable sliders; brightness 0% is black and
+// 100% is white. Saturation is fixed per stop, keeping layer 1's original
+// default colours while letting either layer reach light and dark shades.
+const gradientTargetSaturation = {
+  bg: { start: 64, end: 68 },
+  l1: { start: 69, end: 72 }
 };
-function gradientTarget(id) {
-  const shade = gradientTargetShade[id] || { saturation: 68, lightness: 44 };
-  return hueToHex(document.getElementById(id).value, shade.saturation, shade.lightness);
+function gradientTarget(key,stop) {
+  const saturation = gradientTargetSaturation[key][stop];
+  const hue = document.getElementById(`s_${key}_${stop}`).value;
+  const lightness = document.getElementById(`s_${key}_light_${stop}`).value;
+  return hueToHex(hue, saturation, Number(lightness));
 }
 
-// Build one layer's gradient from its own start/end hue, direction, and shape.
+// Build one layer's gradient from its own start/end hue, brightness,
+// direction, and shape.
 function layerGradient(key,width,height) {
-  const first=gradientTarget(`s_${key}_start`);
-  const second=gradientTarget(`s_${key}_end`);
+  const first=gradientTarget(key,'start');
+  const second=gradientTarget(key,'end');
   const angle=(+document.getElementById(`s_${key}_direction`).value||0)*Math.PI/180;
   const cx=width/2,cy=height/2;
   if(document.getElementById(`s_${key}_type`).value==='radial') {
@@ -1485,10 +1489,18 @@ fillLayerKeys.forEach(key=>{
     draw();
   };
   ['start','end'].forEach(stop=>{
-    const el=document.getElementById(`s_${key}_${stop}`);
+    const hue=document.getElementById(`s_${key}_${stop}`);
+    const brightness=document.getElementById(`s_${key}_light_${stop}`);
     const out=document.getElementById(`v_${key}_${stop}`);
-    const sync=()=>{const color=gradientTarget(el.id);out.textContent=color.toUpperCase();out.style.background=color;};
-    el.oninput=()=>{sync();draw();};
+    const brightnessOut=document.getElementById(`v_${key}_light_${stop}`);
+    const sync=()=>{
+      const color=gradientTarget(key,stop);
+      out.textContent=color.toUpperCase();
+      out.style.background=color;
+      brightnessOut.textContent=`${brightness.value}%`;
+    };
+    hue.oninput=()=>{sync();draw();};
+    brightness.oninput=()=>{sync();draw();};
     sync();
   });
   const direction=document.getElementById(`s_${key}_direction`);
