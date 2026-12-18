@@ -19,9 +19,8 @@
     gap: 20px;
   }
   h1 { font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase; color: #888; font-weight: normal; }
-  #c { border-radius: 0; display: block; max-width: 100%; cursor: default; }
-  #c { width: auto; height: auto; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); object-fit: contain; background: transparent; }
-  #c.square { width: min(78vmin,900px); height: min(78vmin,900px); }
+  #c { border-radius: 0; display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 32px); object-fit: contain; background: transparent; cursor: default; }
+  #c.square { width: min(78vmin,900px); height: auto; aspect-ratio: 1; }
   #fullscreen_wrap { gap: 10px; }
   #btn_fullscreen { flex: 0 0 auto; padding: 8px 14px; background: #333; color: #e8e8e0; }
   #fullscreen_wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: min(640px, 100%); }
@@ -43,7 +42,9 @@
   .ctrl label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #888; width: 148px; flex-shrink: 0; }
   .field-name { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: #888; width: 148px; flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
   .ctrl input[type=range] { flex: 1; accent-color: #F5C800; }
+  .ctrl input[type=range]:focus-visible { outline: 2px solid #F5C800; outline-offset: 3px; border-radius: 3px; }
   .ctrl span { font-size: 13px; font-weight: bold; color: #F5C800; min-width: 30px; text-align: right; }
+  .ctrl span.colorval { min-width: 64px; font-size: 11px; padding: 3px 6px; border-radius: 4px; color: #fff; text-shadow: 0 0 3px rgba(0,0,0,.9); letter-spacing: 0.02em; }
   .ctrl select {
     flex: 1; background: #333; color: #e8e8e0; border: 1px solid #444;
     border-radius: 4px; padding: 4px 8px; font-size: 13px;
@@ -77,7 +78,9 @@
     body { display: grid; grid-template-columns: minmax(0,1fr) minmax(400px,640px); grid-template-areas: "title title" "full panel" "canvas panel"; align-items: start; justify-items: center; }
     h1 { grid-area: title; }
     #fullscreen_wrap { grid-area: full; width: 100%; }
-    #c { grid-area: canvas; }
+    /* Keep the preview inside its own column. Without this the 16:9 canvas
+       keeps its intrinsic width and spills over the control panel. */
+    #c { grid-area: canvas; max-width: 100%; max-height: calc(100vh - 170px); }
     .panel { grid-area: panel; width: 100%; }
   }
 </style>
@@ -173,8 +176,8 @@
   <p class="section-label">background</p>
   <div class="ctrl"><label for="s_background">background</label><select id="s_background"><option value="gradient">two-color gradient</option><option value="photo">photo</option></select></div>
   <div id="gradient_controls">
-    <div class="ctrl"><label for="s_gradient_start">first color</label><input id="s_gradient_start" type="color" value="#3B1FA8"><span id="v_gradient_start">#3B1FA8</span></div>
-    <div class="ctrl"><label for="s_gradient_end">second color</label><input id="s_gradient_end" type="color" value="#C42020"><span id="v_gradient_end">#C42020</span></div>
+    <div class="ctrl"><label for="s_gradient_start">first color</label><input id="s_gradient_start" type="range" min="0" max="360" step="1" value="252"><span id="v_gradient_start" class="colorval">#3B1FA8</span></div>
+    <div class="ctrl"><label for="s_gradient_end">second color</label><input id="s_gradient_end" type="range" min="0" max="360" step="1" value="0"><span id="v_gradient_end" class="colorval">#C42020</span></div>
     <div class="ctrl"><label for="s_gradient_direction">color direction</label><input id="s_gradient_direction" type="range" min="0" max="360" value="45" step="1"><span id="v_gradient_direction">45°</span></div>
     <div class="ctrl"><label for="s_gradient_type">gradient shape</label><select id="s_gradient_type"><option value="linear">linear</option><option value="radial">radial</option></select></div>
     <p class="note">Angle runs from the first color toward the second. In radial mode, it moves the color center around the panel.</p>
@@ -252,16 +255,10 @@ function schedulePreviewWindowUpdate() {
   },60);
 }
 function applyPreviewSizing() {
+  // Size comes from CSS (#c and #c.square), which keeps the canvas inside its
+  // grid column next to the control panel. Inline sizes would let the 16:9
+  // preview spill over the panel.
   canvas.classList.toggle('square',previewSizing.value==='square');
-  if(previewSizing.value==='square') {
-    canvas.style.maxWidth='78vmin';
-    canvas.style.maxHeight='78vmin';
-  } else {
-    canvas.style.width='auto';
-    canvas.style.height='auto';
-    canvas.style.maxWidth='calc(100vw - 32px)';
-    canvas.style.maxHeight='calc(100vh - 32px)';
-  }
 }
 let W = 0, H = 0, PPI = 1, designWIn = 0, designHIn = 0, panelWIn = 0, panelHIn = 0, artXIn = 0, artYIn = 0;
 let densityAreaIn2 = 4*4;
@@ -1122,9 +1119,34 @@ function draw() {
   schedulePreviewWindowUpdate();
 }
 
+// Gradient targets are hue sliders rather than colour pickers: sweeping a hue
+// is quicker to judge against the artwork, and the arrow keys can step it.
+function hueToHex(hue, saturation = 68, lightness = 44) {
+  const h = ((Number(hue) % 360) + 360) % 360;
+  const s = saturation / 100, l = lightness / 100;
+  const a = s * Math.min(l, 1 - l);
+  const channel = n => {
+    const k = (n + h / 30) % 12;
+    const v = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(v * 255).toString(16).padStart(2, '0');
+  };
+  return '#' + channel(0) + channel(8) + channel(4);
+}
+// Keep each target's saturation and lightness at the original picker colours
+// (#3B1FA8 and #C42020), so only the hue moves and the default artwork is
+// unchanged.
+const gradientTargetShade = {
+  s_gradient_start: { saturation: 69, lightness: 39 },
+  s_gradient_end: { saturation: 72, lightness: 45 }
+};
+function gradientTarget(id) {
+  const shade = gradientTargetShade[id] || { saturation: 68, lightness: 44 };
+  return hueToHex(document.getElementById(id).value, shade.saturation, shade.lightness);
+}
+
 function makeUserGradient(width,height) {
-  const first=document.getElementById('s_gradient_start').value;
-  const second=document.getElementById('s_gradient_end').value;
+  const first=gradientTarget('s_gradient_start');
+  const second=gradientTarget('s_gradient_end');
   const angle=(+document.getElementById('s_gradient_direction').value||0)*Math.PI/180;
   const cx=width/2,cy=height/2;
   if(document.getElementById('s_gradient_type').value==='radial') {
@@ -1413,10 +1435,11 @@ document.getElementById('s_background').onchange=()=>{
   draw();
 };
 ['s_gradient_start','s_gradient_end'].forEach(id=>{
-  document.getElementById(id).oninput=()=>{
-    document.getElementById(id==='s_gradient_start'?'v_gradient_start':'v_gradient_end').textContent=document.getElementById(id).value.toUpperCase();
-    draw();
-  };
+  const el=document.getElementById(id);
+  const out=document.getElementById(id==='s_gradient_start'?'v_gradient_start':'v_gradient_end');
+  const sync=()=>{const color=gradientTarget(id);out.textContent=color.toUpperCase();out.style.background=color;};
+  el.oninput=()=>{sync();draw();};
+  sync();
 });
 document.getElementById('s_gradient_direction').oninput=()=>{
   document.getElementById('v_gradient_direction').textContent=`${document.getElementById('s_gradient_direction').value}°`;
@@ -1496,6 +1519,7 @@ document.getElementById('s_manual_mode').onchange=()=>{
 document.getElementById('btn_undo_seed').onclick=undoManualSeedEdit;
 updatePoissonCenterVisibility();
 updateBackgroundControls();
+Fab.enableRangeKeyboard(document);
 if(!previewOnly) {
   // Start from the shape of the device being used. The selector still
   // overrides it, so a phone can preview a desktop piece and vice versa.
