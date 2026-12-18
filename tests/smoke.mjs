@@ -121,6 +121,10 @@ const V3_CHECKS = `<script>${REPORT}
     sel.value = 'surface';
     sel.dispatchEvent(new Event('change'));
     out.hasDownloadButton = !!document.getElementById('btn_download_image');
+    out.hasAnimateButton = !!document.getElementById('btn_animate');
+    out.animRows = document.querySelectorAll('.anim-row').length;
+    out.animRangeCount = document.querySelectorAll('.panel input[type=range]').length;
+    out.animFormats = [...document.querySelectorAll('#s_anim_format option')].map(o => o.value).join(',');
     out.pngUrlOk = canvas.toDataURL('image/png').startsWith('data:image/png;base64,');
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     out.pngHasPixels = false;
@@ -290,6 +294,10 @@ function checkV3(r) {
   check('v3: single image download button present', r.hasDownloadButton === true);
   check('v3: preview encodes as PNG', r.pngUrlOk === true);
   check('v3: preview has rendered pixels', r.pngHasPixels === true);
+  check('v3: animation record button present', r.hasAnimateButton === true);
+  check('v3: every slider has an animation row', r.animRows === r.animRangeCount,
+    { got: r.animRows, want: r.animRangeCount });
+  check('v3: animation offers webm, mp4, and gif', r.animFormats === 'webm,mp4,gif', r.animFormats);
 }
 
 function checkLinks() {
