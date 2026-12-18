@@ -163,14 +163,23 @@
     }, true);
   }
 
-  // Save text (SVG, HTML, ...) through a temporary object URL.
-  function downloadTextFile(text, filename, mime) {
-    var url = URL.createObjectURL(new Blob([text], { type: mime || 'text/plain' }));
+  // Save a Blob through a temporary object URL. The anchor is attached to the
+  // document while clicked, which some browsers require to start a download.
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     link.href = url;
     link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
     link.click();
+    link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // Save text (SVG, HTML, ...) through a temporary object URL.
+  function downloadTextFile(text, filename, mime) {
+    downloadBlob(new Blob([text], { type: mime || 'text/plain' }), filename);
   }
 
   global.Fab = {
@@ -189,6 +198,7 @@
     guideHoleCenters: guideHoleCenters,
     guideHoleRadiusPx: guideHoleRadiusPx,
     enableRangeKeyboard: enableRangeKeyboard,
+    downloadBlob: downloadBlob,
     downloadTextFile: downloadTextFile
   };
 })(typeof window !== 'undefined' ? window : this);

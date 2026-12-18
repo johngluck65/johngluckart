@@ -17,9 +17,9 @@
  *      (catches a dead card after a rename or file deletion)
  *   3. V2 with its default base seed exports a byte-identical SVG
  *      (V2's geometry and export are stable, so a hash is a fair gate)
- *   4. V3 renders every requested cell in all six layouts and exports valid
- *      paths (V3's design changes often, so this asserts invariants rather
- *      than a golden hash)
+ *   4. V3 renders every requested cell in all six layouts, keeps geometry
+ *      finite, and offers a single PNG download of the preview (V3's design
+ *      changes often, so this asserts invariants rather than a golden hash)
  *
  * Deliberately not tested: visual appearance, geometry helpers in isolation,
  * per-control behaviour. Those change by design and would only produce noise.
@@ -101,22 +101,32 @@ const V3_CHECKS = `<script>${REPORT}
         +document.getElementById('s_count').value));
       const design = designs[0];
       const rendered = design.cutouts.filter(Boolean).length;
-      const totalCutouts = designs.reduce((n, d) => n + d.cutouts.filter(Boolean).length, 0);
-      const svg = buildSvg(false);
-      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      let badValues = false;
+      for (const d of designs) {
+        for (const shape of d.cutouts) {
+          if (!shape) continue;
+          for (const pt of shape) {
+            if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) badValues = true;
+          }
+        }
+      }
       out.layouts[layout] = {
         requested,
         seeds: design.seeds.length,
         rendered,
         panels: designs.length,
-        paths: (svg.match(/<path /g) || []).length,
-        expectedPaths: totalCutouts + 1 + (packedLayout.cols - 1) + (packedLayout.rows - 1),
-        parses: !doc.querySelector('parsererror'),
-        badValues: /NaN|Infinity|undefined/.test(svg)
+        badValues
       };
     }
     sel.value = 'surface';
     sel.dispatchEvent(new Event('change'));
+    out.hasDownloadButton = !!document.getElementById('btn_download_image');
+    out.pngUrlOk = canvas.toDataURL('image/png').startsWith('data:image/png;base64,');
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    out.pngHasPixels = false;
+    for (let i = 3; i < pixels.length; i += 4) {
+      if (pixels[i] > 0) { out.pngHasPixels = true; break; }
+    }
   } catch (err) {
     out.fatal = String((err && err.stack) || err);
   }
@@ -275,11 +285,11 @@ function checkV3(r) {
       { requested: l.requested, rendered: l.rendered, seeds: l.seeds });
     check(at + ': seed count matches request', l.seeds === l.requested,
       { requested: l.requested, seeds: l.seeds });
-    check(at + ': export parses', l.parses === true);
-    check(at + ': export has no NaN/Infinity', l.badValues === false);
-    check(at + ': every cut path present', l.paths === l.expectedPaths,
-      { got: l.paths, want: l.expectedPaths });
+    check(at + ': geometry has no NaN/Infinity', l.badValues === false);
   }
+  check('v3: single image download button present', r.hasDownloadButton === true);
+  check('v3: preview encodes as PNG', r.pngUrlOk === true);
+  check('v3: preview has rendered pixels', r.pngHasPixels === true);
 }
 
 function checkLinks() {

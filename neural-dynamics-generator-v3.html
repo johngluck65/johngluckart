@@ -205,13 +205,11 @@
   </div>
   <p class="note">The background shows through the cut openings; layer 1 is the paper web. Angle runs from the first color toward the second; in radial mode it moves the color center. Brightness sets how dark or light each color is.</p>
   <hr class="divider">
-  <p class="section-label">export</p>
+  <p class="section-label">download</p>
   <div class="btn-row">
-    <button id="btn_svg">⬇ Fabricator SVG</button>
-    <button id="btn_svg_preview">⬇ Black preview SVG</button>
+    <button id="btn_download_image" type="button">⬇ Download image (PNG)</button>
   </div>
-  <p class="note">The black preview SVG is for viewing only. Use Fabricator SVG for cutting.</p>
-  <p class="note">The sheet is sized from the screen preset; shared panel edges are cut once.</p>
+  <p class="note">Saves the artwork exactly as it appears in the full-screen preview.</p>
 
 </div>
 
@@ -1236,44 +1234,6 @@ function updateFillControls(key) {
   document.getElementById(`${key}_photo_controls`).hidden=!isPhoto;
 }
 
-function buildSvg(blackPreview=false) {
-  let paths='';
-  // Edge-to-edge panels share their cut edges. Draw the outside perimeter
-  // once, then each internal divider once rather than outlining every panel.
-  const x0=(packPositions[0]?.x||0)*PPI, y0=(packPositions[0]?.y||0)*PPI;
-  const gridW=packedLayout.cols*panelWIn*PPI, gridH=packedLayout.rows*panelHIn*PPI;
-  const x1=x0+gridW, y1=y0+gridH;
-  if(packedLayout.count) {
-    paths+=`<path d="M${x0},${y0}H${x1}V${y1}H${x0}Z" fill="none" stroke="#FF0000" stroke-width="0.025mm"/>`;
-    for(let col=1;col<packedLayout.cols;col++) {
-      const x=x0+col*panelWIn*PPI;
-      paths+=`<path d="M${x},${y0}V${y1}" fill="none" stroke="#FF0000" stroke-width="0.025mm"/>`;
-    }
-    for(let row=1;row<packedLayout.rows;row++) {
-      const y=y0+row*panelHIn*PPI;
-      paths+=`<path d="M${x0},${y}H${x1}" fill="none" stroke="#FF0000" stroke-width="0.025mm"/>`;
-    }
-  }
-  for(let n=0;n<designs.length;n++) {
-    const design=designs[n];
-    const pos=packPositions[n];
-    const x=pos.x*PPI, y=pos.y*PPI;
-    const transform=pos.rotated ? `translate(${(pos.x+panelHIn)*PPI} ${y}) rotate(90)` : `translate(${x} ${y})`;
-    let part='';
-    part+=`<g transform="translate(${artXIn*PPI} ${artYIn*PPI})">`;
-    for(const shape of design.cutouts) {
-      if(shape){const d=polyToSvgD(shape);if(d)part+=`<path d="${d}" fill="none" stroke="#FF0000" stroke-width="0.025mm"/>`;}
-    }
-    part+='</g>';
-    paths+=`<g transform="${transform}">${part}</g>`;
-  }
-  const opening=openingDimensions();
-  const previewBackground=blackPreview?`<rect x="0" y="0" width="${sheetW}" height="${sheetH}" fill="#000000" data-view-only="not-for-cutting"/>`:'';
-  const previewWarning=blackPreview?' VIEW ONLY: the black background is not cut geometry. Do not send this preview file to the fabricator.':'';
-  const patternSeeds=designs.map(design=>design.seed).join(',');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${stockWIn} x ${stockHIn} in" data-pattern-seeds="${patternSeeds}"><desc>${previewWarning} ${designs.length} cut panels for ${opening.w} x ${opening.h} inch screen-shaped pieces. There is no mat opening: the artwork fills each ${panelWIn.toFixed(3)} x ${panelHIn.toFixed(3)} inch panel. Red geometry is cut, with no guide holes; shared panel boundaries are included once. Fixed minimum web width: ${MIN_WEB_WIDTH_MM} mm.</desc>${previewBackground}${paths}</svg>`;
-}
-
 function copyManualOverrides(source=manualSeedOverrides) {
   return new Map([...source].map(([index,list])=>[index,list.map(([x,y])=>[x,y])]));
 }
@@ -1531,9 +1491,14 @@ fillLayerKeys.forEach(key=>{
   };
   document.getElementById(`btn_clear_${key}_photo`).onclick=()=>clearLayerPhoto(key);
 });
-const downloadSvg=(markup,filename)=>Fab.downloadTextFile(markup,filename,'image/svg+xml');
-document.getElementById('btn_svg').onclick=()=>downloadSvg(buildSvg(false),'voronoi-image-web-fabricator.svg');
-document.getElementById('btn_svg_preview').onclick=()=>downloadSvg(buildSvg(true),'voronoi-image-web-black-preview.svg');
+// Download the rendered preview itself (the same PNG the full-screen view
+// shows), not a cutting file.
+document.getElementById('btn_download_image').onclick=()=>{
+  if(!canvas.width||!canvas.height) return;
+  canvas.toBlob(blob=>{
+    if(blob) Fab.downloadBlob(blob,'voronoi-image-web.png');
+  },'image/png');
+};
 ['s_count'].forEach(id=>{
   const el=document.getElementById(id), key=id.split('_')[1];
   el.oninput=()=>{clearManualEdits();document.getElementById('v_'+key).textContent=el.value;generate();};
