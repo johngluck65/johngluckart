@@ -104,6 +104,27 @@ const V2_CHECKS = `<script>${REPORT}
       cells, missing, seeds,
       minWidthMm: +(minWidth * 25.4 / PPI).toFixed(2)
     };
+    const materialSelect = document.getElementById('s_material');
+    const sheetSelect = document.getElementById('s_sheet');
+    const materialValues = [...materialSelect.options].map(o => o.value);
+    materialSelect.value = 'aluminum';
+    materialSelect.dispatchEvent(new Event('change'));
+    const aluminum = {
+      sheet: sheetSelect.value,
+      sheetDims: [stockWIn, stockHIn],
+      web: webWidthMm,
+      maxCells: +document.getElementById('s_count').max,
+      count: +document.getElementById('s_count').value,
+      panels: panelLayout().length,
+      canvas: [canvas.width, canvas.height]
+    };
+    materialSelect.value = 'paper';
+    materialSelect.dispatchEvent(new Event('change'));
+    out.materials = {
+      values: materialValues,
+      paperSheets: [...sheetSelect.options].map(o => o.value),
+      aluminum
+    };
   } catch (err) {
     out.fatal = String((err && err.stack) || err);
   }
@@ -307,6 +328,14 @@ function checkV2(r) {
     openings.cells === openings.seeds && openings.missing === 0, openings);
   check('v2: strong attractors do not pinch openings',
     openings && openings.minWidthMm >= 2.4, openings);
+  check('v2: material choices and paper sheets available',
+    r.materials && same(r.materials.values, ['paper', 'wood', 'acrylic', 'aluminum']) &&
+    same(r.materials.paperSheets, ['30x22', '22x15']), r.materials);
+  const aluminum = r.materials && r.materials.aluminum;
+  check('v2: material switches sheet, web width, and cell capacity', aluminum &&
+    aluminum.sheet === '24x12' && same(aluminum.sheetDims, [24, 12]) &&
+    aluminum.web === 3 && aluminum.panels === 3 && aluminum.maxCells < 230 &&
+    aluminum.count <= aluminum.maxCells && same(aluminum.canvas, [2400, 1200]), aluminum);
 }
 
 function checkV3(r) {

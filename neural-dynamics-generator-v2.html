@@ -92,7 +92,10 @@
 </section>
 
 <div class="panel">
-  <p class="section-label">fixed material sheet · 30 × 22 in</p>
+  <p class="section-label">material sheet · <span id="material_label">paper · 30 × 22 in</span></p>
+  <div class="ctrl"><label>material</label><select id="s_material"></select></div>
+  <div class="ctrl"><label>sheet size</label><select id="s_sheet"></select></div>
+  <p class="note" id="material_info">Standard sheet sizes, cut spacing, and cell capacity follow the selected material.</p>
   <div class="ctrl"><label>minimum mat size</label><select id="s_frame"></select></div>
   <p class="note" id="layout_info">The visible art opening is set by the selected mat size.</p>
   <hr class="divider">
@@ -127,12 +130,34 @@ const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
 let W=600, H=600, PPI=100;
 let panelWIn=6, panelHIn=6, artWIn=4, artHIn=4;
-const stockWIn=30, stockHIn=22;
+let stockWIn=30, stockHIn=22;
 let sheetW=3000, sheetH=2200, packCols=4, packRows=3, packXIn=3, packYIn=2;
 const FRAME_SIZES=[[6,6],[6,8],[8,8],[8,10],[8,12],[10,10],[10,12],[10,14],[11,14],[12,12],[12,14],[14,12],[14,14],[16,12],[16,14],[18,14],[20,14]];
+const MATERIAL_PROFILES={
+  paper:{label:'paper',detail:'heavy art paper',webWidthMm:1.5,sheets:[
+    {label:'30 × 22 in (full sheet)',w:30,h:22},
+    {label:'22 × 15 in (half sheet)',w:22,h:15}
+  ]},
+  wood:{label:'wood',detail:'3 mm basswood plywood',webWidthMm:2.5,sheets:[
+    {label:'24 × 12 in',w:24,h:12},
+    {label:'24 × 18 in',w:24,h:18},
+    {label:'12 × 12 in',w:12,h:12}
+  ]},
+  acrylic:{label:'acrylic',detail:'3 mm cast acrylic',webWidthMm:2.0,sheets:[
+    {label:'24 × 36 in',w:24,h:36},
+    {label:'24 × 12 in',w:24,h:12},
+    {label:'24 × 18 in',w:24,h:18}
+  ]},
+  aluminum:{label:'aluminum',detail:'0.8 mm (0.032 in) thin sheet',webWidthMm:3.0,sheets:[
+    {label:'24 × 12 in',w:24,h:12},
+    {label:'24 × 24 in',w:24,h:24},
+    {label:'12 × 12 in',w:12,h:12}
+  ]}
+};
 const MIN_MAT_BORDER_IN=1;
-const WEB_WIDTH_MM=1.5;
 const MIN_OPENING_WIDTH_MM=2.5;
+const MAX_CELL_COUNT=420, MIN_CELL_COUNT=90, MAX_SEED_PACKING=0.46;
+let webWidthMm=MATERIAL_PROFILES.paper.webWidthMm;
 const GUIDE_HOLE_DIAMETER_IN=0.125, GUIDE_HOLE_OFFSET_IN=0.25;
 function mmToPx(mm) { return Fab.mmToPx(mm, PPI); }
 function borderPxX() { return ((panelWIn-artWIn)/2)*PPI; }
@@ -146,9 +171,62 @@ function panelLayout() {
   packYIn=fit.positions.length?fit.positions[0].y:0;
   return fit.positions;
 }
+function currentMaterialProfile() {
+  const select=document.getElementById('s_material');
+  return MATERIAL_PROFILES[select&&select.value]||MATERIAL_PROFILES.paper;
+}
+function currentSheetProfile() {
+  const material=currentMaterialProfile();
+  const select=document.getElementById('s_sheet');
+  const value=select&&select.value;
+  return material.sheets.find(sheet=>`${sheet.w}x${sheet.h}`===value)||material.sheets[0];
+}
+function populateMaterialOptions() {
+  const select=document.getElementById('s_material');
+  if(select.options.length) return;
+  Object.entries(MATERIAL_PROFILES).forEach(([id,profile])=>{
+    const option=document.createElement('option');
+    option.value=id;
+    option.textContent=profile.label;
+    select.appendChild(option);
+  });
+  select.value='paper';
+}
+function populateSheetOptions(preserveSelection) {
+  const select=document.getElementById('s_sheet');
+  const material=currentMaterialProfile();
+  const previous=preserveSelection?select.value:null;
+  select.innerHTML='';
+  material.sheets.forEach(sheet=>{
+    const option=document.createElement('option');
+    option.value=`${sheet.w}x${sheet.h}`;
+    option.textContent=sheet.label;
+    select.appendChild(option);
+  });
+  const preserved=previous&&material.sheets.find(sheet=>`${sheet.w}x${sheet.h}`===previous);
+  const chosen=preserved||material.sheets[0];
+  select.value=`${chosen.w}x${chosen.h}`;
+}
+function updateCellCountLimit() {
+  const countEl=document.getElementById('s_count');
+  const openingW=artWIn*25.4, openingH=artHIn*25.4;
+  const spacingMm=MIN_OPENING_WIDTH_MM+webWidthMm;
+  const capacity=Math.floor(MAX_SEED_PACKING*4*openingW*openingH/(Math.PI*spacingMm*spacingMm));
+  const maxCells=Math.max(MIN_CELL_COUNT,Math.min(MAX_CELL_COUNT,capacity));
+  countEl.max=String(maxCells);
+  if(+countEl.value>maxCells) countEl.value=String(maxCells);
+  const value=document.getElementById('v_count');
+  if(value) value.textContent=countEl.value;
+  if(countEl._markGenerated) countEl._markGenerated();
+  return maxCells;
+}
 function updateFabricationLayout() {
   const frameSelect=document.getElementById('s_frame');
   if(!frameSelect.options.length) FRAME_SIZES.forEach(([fw,fh])=>{const option=document.createElement('option');option.value=`${fw}x${fh}`;option.textContent=`${fw} × ${fh} in`;frameSelect.appendChild(option);});
+  const material=currentMaterialProfile();
+  const sheet=currentSheetProfile();
+  webWidthMm=material.webWidthMm;
+  stockWIn=sheet.w; stockHIn=sheet.h;
   [panelWIn,panelHIn]=frameSelect.value.split('x').map(Number);
   artWIn=panelWIn-2*MIN_MAT_BORDER_IN;
   artHIn=panelHIn-2*MIN_MAT_BORDER_IN;
@@ -156,7 +234,14 @@ function updateFabricationLayout() {
   sheetW=stockWIn*PPI; sheetH=stockHIn*PPI;
   canvas.width=sheetW; canvas.height=sheetH;
   const copies=panelLayout().length;
-  document.getElementById('layout_info').textContent=`${copies} pieces fit on the fixed ${stockWIn} × ${stockHIn} in sheet. Visible art opening: ${artWIn} × ${artHIn} in, with a 1 in mat border on each side; four 1/8 in guide holes per piece.`;
+  const maxCells=updateCellCountLimit();
+  const materialLabel=document.getElementById('material_label');
+  if(materialLabel) materialLabel.textContent=`${material.label} · ${stockWIn} × ${stockHIn} in`;
+  const materialInfo=document.getElementById('material_info');
+  if(materialInfo) materialInfo.textContent=`${material.detail} · ${webWidthMm.toFixed(1)} mm web between openings · up to ${maxCells} cells per piece.`;
+  const layoutInfo=document.getElementById('layout_info');
+  if(copies>0) layoutInfo.textContent=`${copies} pieces fit on the ${stockWIn} × ${stockHIn} in ${material.label} sheet. Visible art opening: ${artWIn} × ${artHIn} in, with a 1 in mat border on each side; four 1/8 in guide holes per piece.`;
+  else layoutInfo.textContent=`No ${panelWIn} × ${panelHIn} in piece fits on the ${stockWIn} × ${stockHIn} in ${material.label} sheet — choose a smaller mat size.`;
   generate();
 }
 let seeds = [], polygons = [], panelDesigns = [];
@@ -239,9 +324,8 @@ function generateSeeds() {
   // cell counts, ease the spacing just enough that the requested count still
   // fits the opening; otherwise random placement jams and squeezes in
   // pinhole cells.
-  const targetMinSpacing=(MIN_OPENING_WIDTH_MM+WEB_WIDTH_MM)*PPI/25.4;
-  const maxPacking=0.46;
-  const fitSpacing=Math.sqrt(maxPacking*4*innerW*innerH/(Math.PI*Math.max(1,count)));
+  const targetMinSpacing=(MIN_OPENING_WIDTH_MM+webWidthMm)*PPI/25.4;
+  const fitSpacing=Math.sqrt(MAX_SEED_PACKING*4*innerW*innerH/(Math.PI*Math.max(1,count)));
   const minSpacing=Math.min(targetMinSpacing,fitSpacing);
   const seedMargin=minSpacing/2;
   const samplePadX=padX+seedMargin, samplePadY=padY+seedMargin;
@@ -389,7 +473,7 @@ function generateSeeds() {
   const breakup=+document.getElementById('s_breakup').value;
   if(breakup>0) {
     const roundness=+document.getElementById('s_softness').value/100;
-    const halfWeb=mmToPx(WEB_WIDTH_MM)/2;
+    const halfWeb=mmToPx(webWidthMm)/2;
     const minGap=halfWeb*1.25;
     const minSeparation=halfWeb*1.5;
     const batchSize=8;
@@ -679,7 +763,7 @@ function safeCellShape(i, roundness, sourcePolygons=polygons) {
   const pts=sourcePolygons[i]; if(!pts || pts.length<3) return null;
   const clean=weldShortEdges(pts);
   if(clean.length<3) return null;
-  const halfWeb=mmToPx(WEB_WIDTH_MM)/2;
+  const halfWeb=mmToPx(webWidthMm)/2;
   const bx=borderPxX(), by=borderPxY();
   const onBoundary=pt=>Math.abs(pt[0]-bx)<0.05||Math.abs(pt[0]-(W-bx))<0.05||
     Math.abs(pt[1]-by)<0.05||Math.abs(pt[1]-(H-by))<0.05;
@@ -805,7 +889,14 @@ function buildSvg() {
 
 // ── Wiring ───────────────────────────────────────────────────────
 document.getElementById('btn_gen').onclick = generate;
-// Fixed 30 × 22 in stock; the selected mat size determines the visible opening.
+// Material and standard sheet size set stock dimensions, web spacing, and the
+// feasible cell-count range; the selected mat size determines the opening.
+const materialSelect=document.getElementById('s_material');
+const sheetSelect=document.getElementById('s_sheet');
+populateMaterialOptions();
+populateSheetOptions(false);
+materialSelect.onchange=()=>{populateSheetOptions(false);updateFabricationLayout();};
+sheetSelect.onchange=updateFabricationLayout;
 const frameSelect=document.getElementById('s_frame');
 frameSelect.onchange=updateFabricationLayout;
 const fullscreenButton=document.getElementById('btn_fullscreen');
@@ -836,6 +927,7 @@ softnessEl.onchange=updateSoftness;
     lastGenerated=el.value;
     generate();
   };
+  el._markGenerated = () => { lastGenerated=el.value; };
   el.oninput = update;
   el.onchange = update;
 });
