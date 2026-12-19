@@ -132,6 +132,7 @@ let sheetW=3000, sheetH=2200, packCols=4, packRows=3, packXIn=3, packYIn=2;
 const FRAME_SIZES=[[6,6],[6,8],[8,8],[8,10],[8,12],[10,10],[10,12],[10,14],[11,14],[12,12],[12,14],[14,12],[14,14],[16,12],[16,14],[18,14],[20,14]];
 const MIN_MAT_BORDER_IN=1;
 const WEB_WIDTH_MM=1.5;
+const MIN_OPENING_WIDTH_MM=2.5;
 const GUIDE_HOLE_DIAMETER_IN=0.125, GUIDE_HOLE_OFFSET_IN=0.25;
 function mmToPx(mm) { return Fab.mmToPx(mm, PPI); }
 function borderPxX() { return ((panelWIn-artWIn)/2)*PPI; }
@@ -231,6 +232,21 @@ function generateSeeds() {
   const count = +document.getElementById('s_count').value;
   const padX = borderPxX(), padY = borderPxY();
   const innerW=W-2*padX, innerH=H-2*padY;
+  // Keep seeds far enough apart that every cell can hold at least a
+  // MIN_OPENING_WIDTH_MM opening plus its surrounding web, even at the
+  // densest attractor peak. Seeds near the mat edge also keep half that
+  // spacing inside so edge cells do not collapse into pinholes. At very high
+  // cell counts, ease the spacing just enough that the requested count still
+  // fits the opening; otherwise random placement jams and squeezes in
+  // pinhole cells.
+  const targetMinSpacing=(MIN_OPENING_WIDTH_MM+WEB_WIDTH_MM)*PPI/25.4;
+  const maxPacking=0.46;
+  const fitSpacing=Math.sqrt(maxPacking*4*innerW*innerH/(Math.PI*Math.max(1,count)));
+  const minSpacing=Math.min(targetMinSpacing,fitSpacing);
+  const seedMargin=minSpacing/2;
+  const samplePadX=padX+seedMargin, samplePadY=padY+seedMargin;
+  const sampleW=Math.max(1,W-2*samplePadX), sampleH=Math.max(1,H-2*samplePadY);
+  const minSpacingSq=minSpacing*minSpacing;
   const ax = padX + innerW * (+document.getElementById('s_ax').value / 100);
   const ay = padY + innerH * (+document.getElementById('s_ay').value / 100);
   const spread = Math.min(innerW,innerH) * (+document.getElementById('s_spread').value / 100);
@@ -309,43 +325,58 @@ function generateSeeds() {
   const minDistBase = Math.sqrt(usableArea/count) * 0.62;
   let attempts = 0, maxAttempts = count * 1600;
   while (seeds.length < count && attempts++ < maxAttempts) {
-    const x = padX + rng()*innerW, y = padY + rng()*innerH;
+    const x = samplePadX + rng()*sampleW, y = samplePadY + rng()*sampleH;
     const localDensity = field(x,y);
     if (rng() > localDensity / maxR) continue;
     const localRadius = minDistBase / Math.sqrt(localDensity);
     let ok = true;
     for (let i=0; i<seeds.length; i++) {
       const other = seeds[i];
-      const minAllowed = (localRadius+seedRadii[i])*0.49;
+      const minAllowed = Math.max(minSpacing, (localRadius+seedRadii[i])*0.49);
       const dx = x-other[0], dy = y-other[1];
       if (dx*dx + dy*dy < minAllowed*minAllowed) { ok=false; break; }
     }
     if (ok) { seeds.push([x,y]); seedRadii.push(localRadius); }
   }
   // Deterministic fallback only if an unusually crowded parameter set reaches
-  // the proposal limit; it never adds isolated micro-cells.
+  // the proposal limit. Spacing-valid candidates win, so a dense attractor
+  // cannot squeeze in a pinhole cell; if the opening is truly packed, the
+  // widest candidate is used so no requested cell is dropped.
   while (seeds.length < count) {
-    let best=null, bestScore=-1;
-    for (let k=0;k<180;k++) {
-      const x=padX+rng()*innerW, y=padY+rng()*innerH;
+    let best=null, bestScore=-1, widest=null, widestSq=-1;
+    for (let k=0;k<4000;k++) {
+      const x=samplePadX+rng()*sampleW, y=samplePadY+rng()*sampleH;
       let nearestSq=Infinity;
       for (const q of seeds) {
         const dx=x-q[0], dy=y-q[1];
         nearestSq=Math.min(nearestSq,dx*dx+dy*dy);
       }
       const score=Math.sqrt(nearestSq)*Math.sqrt(field(x,y));
-      if(score>bestScore){bestScore=score;best=[x,y];}
+      if(nearestSq>=minSpacingSq&&score>bestScore){bestScore=score;best=[x,y];}
+      if(nearestSq>widestSq){widestSq=nearestSq;widest=[x,y];}
     }
-    seeds.push(best);
+    seeds.push(best||widest);
   }
   // Small, bounded seed displacement changes contour character while keeping
   // every pebble comfortably separated and inside the fabricator margin.
   if(contour>0) {
-    for(const point of seeds) {
-      const localRadius=minDistBase/Math.sqrt(field(point[0],point[1]));
+    for(let idx=0;idx<seeds.length;idx++) {
+      const point=seeds[idx];
+      const localRadius=Math.min(minDistBase/Math.sqrt(field(point[0],point[1])),minSpacing);
       const angle=rng()*Math.PI*2, distance=rng()*localRadius*0.24*contour;
-      point[0]=Math.max(padX,Math.min(W-padX,point[0]+Math.cos(angle)*distance));
-      point[1]=Math.max(padY,Math.min(H-padY,point[1]+Math.sin(angle)*distance));
+      const targetX=Math.max(samplePadX,Math.min(W-samplePadX,point[0]+Math.cos(angle)*distance));
+      const targetY=Math.max(samplePadY,Math.min(H-samplePadY,point[1]+Math.sin(angle)*distance));
+      for(const scale of [1,0.5,0.25,0]) {
+        const nx=point[0]+(targetX-point[0])*scale;
+        const ny=point[1]+(targetY-point[1])*scale;
+        let ok=true;
+        for(let j=0;j<seeds.length;j++) {
+          if(j===idx) continue;
+          const dx=nx-seeds[j][0], dy=ny-seeds[j][1];
+          if(dx*dx+dy*dy<minSpacingSq){ok=false;break;}
+        }
+        if(ok){point[0]=nx;point[1]=ny;break;}
+      }
     }
   }
   // Breakup fills the large residual spaces left in the web after insetting
@@ -665,12 +696,41 @@ function safeCellShape(i, roundness, sourcePolygons=polygons) {
   const finiteShape=shape=>shape && shape.length>=3 &&
     shape.every(p=>Number.isFinite(p[0])&&Number.isFinite(p[1])) &&
     polyArea(shape)>1e-6;
+  const shapeWidth=shape=>{
+    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+    for(const pt of shape) {
+      if(pt[0]<minX) minX=pt[0]; if(pt[0]>maxX) maxX=pt[0];
+      if(pt[1]<minY) minY=pt[1]; if(pt[1]>maxY) maxY=pt[1];
+    }
+    return Math.min(maxX-minX,maxY-minY);
+  };
+  const minOpeningPx=MIN_OPENING_WIDTH_MM*PPI/25.4;
   for(const fraction of [1,0.5,0.25,0]) {
     const distances=clean.map((_,j)=>edgeOnBoundary[j]?0:halfWeb*fraction);
     const inset=insetConvexPolygon(clean,distances);
     if(!inset) continue;
-    const rounded=roundCorners(weldShortEdges(inset),roundness,8,onBoundary);
-    if(finiteShape(rounded)) return rounded;
+    const baseShape=weldShortEdges(inset);
+    const rounded=roundCorners(baseShape,roundness,8,onBoundary);
+    if(finiteShape(rounded)) {
+      // Rounding a skewed or boundary cell can eat its whole interior and
+      // leave a pinhole. Keep the largest roundedness that still preserves a
+      // usable opening, instead of dropping the cell or reverting to a raw
+      // polygon everywhere.
+      const requiredWidth=Math.min(minOpeningPx,shapeWidth(baseShape)*0.8);
+      if(roundness>0 && shapeWidth(baseShape)>=requiredWidth &&
+         shapeWidth(rounded)<requiredWidth-0.01) {
+        let lo=0, hi=roundness, best=baseShape;
+        for(let pass=0;pass<8;pass++) {
+          const mid=(lo+hi)/2;
+          const candidate=roundCorners(baseShape,mid,8,onBoundary);
+          if(finiteShape(candidate) && shapeWidth(candidate)>=requiredWidth-0.01) {
+            lo=mid; best=candidate;
+          } else hi=mid;
+        }
+        if(finiteShape(best)) return best;
+      }
+      return rounded;
+    }
   }
   const fallback=roundCorners(clean,roundness,8,onBoundary);
   return finiteShape(fallback)?fallback:clean;
