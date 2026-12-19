@@ -118,7 +118,7 @@
   <hr class="divider">
   <p class="section-label">cell geometry</p>
   <div class="btn-row"><button id="btn_gen">↻ regenerate</button><button id="btn_svg">⬇ Fabricator SVG</button></div>
-  <p class="note">Preview shows the artwork centered in the mat border. Fabricator SVG uses red 0.025 mm cut paths at the selected standard frame size, with 0.75 mm clearance around the artwork.</p>
+  <p class="note">Preview shows the artwork centered in the mat border. Fabricator SVG uses red 0.025 mm cut paths at the selected standard frame size, with the pattern running flush to the mat opening edge.</p>
 </div>
 </main>
 <script src="assets/fab-core.js"></script>
@@ -130,13 +130,12 @@ let panelWIn=6, panelHIn=6, artWIn=4, artHIn=4;
 const stockWIn=30, stockHIn=22;
 let sheetW=3000, sheetH=2200, packCols=4, packRows=3, packXIn=3, packYIn=2;
 const FRAME_SIZES=[[6,6],[6,8],[8,8],[8,10],[8,12],[10,10],[10,12],[10,14],[11,14],[12,12],[12,14],[14,12],[14,14],[16,12],[16,14],[18,14],[20,14]];
-const EDGE_CLEARANCE_MM=0.75;
 const MIN_MAT_BORDER_IN=1;
 const WEB_WIDTH_MM=1.5;
 const GUIDE_HOLE_DIAMETER_IN=0.125, GUIDE_HOLE_OFFSET_IN=0.25;
 function mmToPx(mm) { return Fab.mmToPx(mm, PPI); }
-function borderPxX() { return ((panelWIn-artWIn)/2)*PPI + mmToPx(EDGE_CLEARANCE_MM); }
-function borderPxY() { return ((panelHIn-artHIn)/2)*PPI + mmToPx(EDGE_CLEARANCE_MM); }
+function borderPxX() { return ((panelWIn-artWIn)/2)*PPI; }
+function borderPxY() { return ((panelHIn-artHIn)/2)*PPI; }
 // Sheet packing comes from assets/fab-core.js; the pack* globals are kept
 // because the preview and the sheet SVG both read them.
 function panelLayout() {
@@ -303,6 +302,7 @@ function generateSeeds() {
   // Poisson-like seed set: sparsity remains broad, while spacing contracts
   // smoothly and strongly near each attractor.
   seeds = [];
+  const seedRadii = [];
   const layoutMax=layout==='bumps'?4.5:layout==='curves'?4.2:1;
   const maxR = (layoutMax + peak - 1) * Math.exp(hierarchy * 0.85);
   const usableArea=innerW*innerH;
@@ -315,11 +315,12 @@ function generateSeeds() {
     const localRadius = minDistBase / Math.sqrt(localDensity);
     let ok = true;
     for (let i=0; i<seeds.length; i++) {
-      const other = seeds[i], otherRadius = minDistBase / Math.sqrt(field(other[0],other[1]));
-      const d = Math.hypot(x-other[0], y-other[1]);
-      if (d < (localRadius+otherRadius)*0.49) { ok=false; break; }
+      const other = seeds[i];
+      const minAllowed = (localRadius+seedRadii[i])*0.49;
+      const dx = x-other[0], dy = y-other[1];
+      if (dx*dx + dy*dy < minAllowed*minAllowed) { ok=false; break; }
     }
-    if (ok) seeds.push([x,y]);
+    if (ok) { seeds.push([x,y]); seedRadii.push(localRadius); }
   }
   // Deterministic fallback only if an unusually crowded parameter set reaches
   // the proposal limit; it never adds isolated micro-cells.
@@ -327,9 +328,12 @@ function generateSeeds() {
     let best=null, bestScore=-1;
     for (let k=0;k<180;k++) {
       const x=padX+rng()*innerW, y=padY+rng()*innerH;
-      let nearest=Infinity;
-      for (const q of seeds) nearest=Math.min(nearest,Math.hypot(x-q[0],y-q[1]));
-      const score=nearest*Math.sqrt(field(x,y));
+      let nearestSq=Infinity;
+      for (const q of seeds) {
+        const dx=x-q[0], dy=y-q[1];
+        nearestSq=Math.min(nearestSq,dx*dx+dy*dy);
+      }
+      const score=Math.sqrt(nearestSq)*Math.sqrt(field(x,y));
       if(score>bestScore){bestScore=score;best=[x,y];}
     }
     seeds.push(best);
@@ -344,40 +348,91 @@ function generateSeeds() {
       point[1]=Math.max(padY,Math.min(H-padY,point[1]+Math.sin(angle)*distance));
     }
   }
-  // Break up only oversized cells. Every added seed is placed inside the
-  // largest eligible cell, away from existing seeds, then the diagram is
-  // recomputed so the split remains a clean, non-overlapping tessellation.
+  // Breakup fills the large residual spaces left in the web after insetting
+  // and rounding. A Voronoi vertex is the center of the material blob where
+  // cells meet; score each vertex by its distance to the nearest rounded
+  // opening and add seeds at the largest gaps, so new small cells fill those
+  // spaces instead of merely subdividing large raw cell interiors. Add a small
+  // batch of well-separated gaps per pass to rank newly created gaps too,
+  // while reusing cut shapes for cells whose local neighborhood did not change.
   const breakup=+document.getElementById('s_breakup').value;
   if(breakup>0) {
-    const minSplitArea=(usableArea/count)*1.25;
-    const inside=(pt,poly)=>{
-      let c=false;
-      for(let i=0,j=poly.length-1;i<poly.length;j=i++){
-        const a=poly[i],b=poly[j];
-        if(((a[1]>pt[1])!==(b[1]>pt[1])) && pt[0]<(b[0]-a[0])*(pt[1]-a[1])/(b[1]-a[1])+a[0]) c=!c;
-      }
-      return c;
+    const roundness=+document.getElementById('s_softness').value/100;
+    const halfWeb=mmToPx(WEB_WIDTH_MM)/2;
+    const minGap=halfWeb*1.25;
+    const minSeparation=halfWeb*1.5;
+    const batchSize=8;
+    const pointSegDist=(pt,a,b)=>{
+      const dx=b[0]-a[0], dy=b[1]-a[1], lenSq=dx*dx+dy*dy;
+      let t=lenSq>0?((pt[0]-a[0])*dx+(pt[1]-a[1])*dy)/lenSq:0;
+      t=Math.max(0,Math.min(1,t));
+      return Math.hypot(pt[0]-(a[0]+t*dx),pt[1]-(a[1]+t*dy));
     };
-    for(let added=0;added<breakup;added++) {
+    const distanceToShape=(pt,shape)=>{
+      let dist=Infinity;
+      for(let k=0;k<shape.length;k++){
+        dist=Math.min(dist,pointSegDist(pt,shape[k],shape[(k+1)%shape.length]));
+      }
+      return dist;
+    };
+    const vertexKey=pt=>pt[0].toFixed(2)+','+pt[1].toFixed(2);
+    computeVoronoi();
+    const cuts=polygons.map((poly,i)=>poly?safeCellShape(i,roundness,polygons):null);
+    let added=0;
+    while(added<breakup) {
+      const vertexMap=new Map();
+      for(let i=0;i<polygons.length;i++) {
+        const poly=polygons[i]; if(!poly) continue;
+        for(const pt of poly) {
+          const key=vertexKey(pt);
+          let entry=vertexMap.get(key);
+          if(!entry){entry={pt,incident:[]};vertexMap.set(key,entry);}
+          if(!entry.incident.includes(i)) entry.incident.push(i);
+        }
+      }
+      const gaps=[];
+      for(const entry of vertexMap.values()) {
+        let clearance=Infinity;
+        for(const i of entry.incident) {
+          const cut=cuts[i];
+          if(cut) clearance=Math.min(clearance,distanceToShape(entry.pt,cut));
+        }
+        if(clearance>=minGap) gaps.push({pt:entry.pt,clearance,incident:entry.incident});
+      }
+      if(!gaps.length) break;
+      gaps.sort((a,b)=>b.clearance-a.clearance);
+      const chosen=[];
+      const affected=new Set();
+      for(const gap of gaps) {
+        if(chosen.length>=batchSize||added+chosen.length>=breakup) break;
+        let isolated=true;
+        for(const c of chosen) {
+          if(Math.hypot(gap.pt[0]-c[0],gap.pt[1]-c[1])<minSeparation){isolated=false;break;}
+        }
+        if(!isolated) continue;
+        chosen.push(gap.pt);
+        for(const i of gap.incident) affected.add(i);
+      }
+      if(!chosen.length) break;
+      const newStart=seeds.length;
+      for(const pt of chosen) seeds.push([pt[0],pt[1]]);
+      const newEnd=seeds.length;
       computeVoronoi();
-      let chosen=-1, largest=minSplitArea;
-      for(let i=0;i<polygons.length;i++) if(polygons[i]) {
-        const area=polyArea(polygons[i]);
-        if(area>largest){largest=area;chosen=i;}
+      for(let i=newStart;i<newEnd;i++) affected.add(i);
+      const newKeys=new Set();
+      for(let i=newStart;i<newEnd;i++) {
+        if(polygons[i]) for(const pt of polygons[i]) newKeys.add(vertexKey(pt));
       }
-      if(chosen<0) break;
-      const poly=polygons[chosen];
-      const xs=poly.map(p=>p[0]), ys=poly.map(p=>p[1]);
-      const cx=poly.reduce((s,p)=>s+p[0],0)/poly.length, cy=poly.reduce((s,p)=>s+p[1],0)/poly.length;
-      let best=[cx,cy], bestDist=-1;
-      for(let k=0;k<72;k++) {
-        const candidate=k===0?[cx,cy]:[Math.min(...xs)+rng()*(Math.max(...xs)-Math.min(...xs)),Math.min(...ys)+rng()*(Math.max(...ys)-Math.min(...ys))];
-        if(!inside(candidate,poly)) continue;
-        let nearest=Infinity;
-        for(const seed of seeds) nearest=Math.min(nearest,Math.hypot(candidate[0]-seed[0],candidate[1]-seed[1]));
-        if(nearest>bestDist){bestDist=nearest;best=candidate;}
+      if(newKeys.size) {
+        for(let i=0;i<polygons.length;i++) {
+          if(affected.has(i)||!polygons[i]) continue;
+          if(polygons[i].some(pt=>newKeys.has(vertexKey(pt)))) affected.add(i);
+        }
       }
-      seeds.push(best);
+      for(const i of affected) {
+        cuts[i]=polygons[i]?safeCellShape(i,roundness,polygons):null;
+      }
+      added+=chosen.length;
     }
   }
 }
@@ -403,58 +458,48 @@ function computeVoronoi() {
       }
       poly=out;
     }
-    return poly.length>=3 && polyArea(poly)>(W*H/seeds.length)*0.001 ? poly : null;
+    return poly.length>=3 ? poly : null;
   });
 }
 
 // ── Polygon operations ───────────────────────────────────────────
 
-
-// Corner fillet: target-radius based, not a flat edge fraction. A flat
-// fraction (the previous version) caps every corner's cut at the same
-// percentage of its edges regardless of angle — but the same cut fraction
-// produces a much smaller VISUAL radius on an acute corner than an obtuse
-// one, which is why sharp Voronoi vertices (3 cells meeting at a narrow
-// angle) still looked pointed even at max roundness. Instead: each vertex
-// requests a tangent length d = R / tan(angle/2) for a shared target
-// radius R — acute angles legitimately need more edge length for the same
-// visual roundness. Where two corners' requests exceed their shared edge,
-// scale both down proportionally, which naturally lets an acute corner
-// claim most of an edge from a neighbor that barely needed its share.
-
-
-// Weld near-zero-length edges before rounding. Lloyd relaxation pushes
-// seeds toward even spacing, which occasionally makes 4+ points nearly
-// cocircular — two Voronoi vertices end up almost coincident, joined by a
-// near-zero edge, and read visually as an X/star junction rather than a
-// normal rounded corner. Merging that tiny edge's endpoints into one
-// vertex before roundCorners runs turns it back into a single ordinary
-// corner instead of two corners with no room between them.
+// Weld near-zero-length edges before rounding. Voronoi vertices can end up
+// almost coincident, joined by a tiny edge that reads as an X/star junction
+// rather than one normal corner. Merge one edge at a time and recalculate so
+// a second tiny edge is not left behind.
 function weldShortEdges(pts, threshold = 0.08) {
   if (pts.length <= 3) return pts;
-  let totalLen = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i], b = pts[(i+1)%pts.length];
-    totalLen += Math.hypot(b[0]-a[0], b[1]-a[1]);
-  }
-  const minLen = (totalLen/pts.length) * threshold;
-  const out = [];
-  let skipNext = false;
-  for (let i = 0; i < pts.length; i++) {
-    if (skipNext) { skipNext = false; continue; }
-    const a = pts[i], b = pts[(i+1)%pts.length];
-    const L = Math.hypot(b[0]-a[0], b[1]-a[1]);
-    if (L < minLen && out.length + (pts.length - i - 1) > 2) {
-      out.push([(a[0]+b[0])/2, (a[1]+b[1])/2]);
-      skipNext = true;
-    } else {
-      out.push(a);
+  const out = pts.map(([x,y])=>[x,y]);
+  const minPhysicalEdge = 0.5 * PPI / 25.4;
+  for (let pass=0;pass<pts.length-3 && out.length>3;pass++) {
+    let perimeter=0;
+    for(let i=0;i<out.length;i++) perimeter+=Math.hypot(out[(i+1)%out.length][0]-out[i][0],out[(i+1)%out.length][1]-out[i][1]);
+    const minLen=Math.max((perimeter/out.length)*threshold,minPhysicalEdge);
+    let merged=false;
+    for(let i=0;i<out.length;i++) {
+      const j=(i+1)%out.length,a=out[i],b=out[j];
+      if(Math.hypot(b[0]-a[0],b[1]-a[1])>=minLen) continue;
+      const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+      if(j===0){out[0]=mid;out.pop();}
+      else {out[i]=mid;out.splice(j,1);}
+      merged=true;
+      break;
     }
+    if(!merged) break;
   }
   return out.length >= 3 ? out : pts;
 }
 
-function roundCorners(pts, roundness, segs = 8) {
+// Rounded corners are true circular arcs, sized as large as the polygon's
+// edge budget allows. Each corner asks for a tangent length proportional to
+// 1/tan(angle/2) (so an acute corner uses more of a shared edge for the same
+// radius); then shared edges are scaled down just enough that neighboring
+// fillets never overlap. Finally roundness scales every allocation, so 100%
+// gives the roundest possible opening and lower values preserve more of the
+// cell's polygon character. Circular arcs (rather than inscribed parabolas)
+// let a regular cell close down to its inscribed circle at maximum roundness.
+function roundCorners(pts, roundness, segs = 8, keepSharp = null) {
   if (roundness <= 0) return pts;
   const n = pts.length;
   const lens = [];
@@ -464,53 +509,110 @@ function roundCorners(pts, roundness, segs = 8) {
     const L = Math.hypot(b[0]-a[0], b[1]-a[1]);
     lens.push(L); totalLen += L;
   }
-  const avgEdge = totalLen / n;
-  const R = roundness * avgEdge * 0.5;
+  const targetRadius = totalLen / n;
 
   const desired = [];
   for (let i = 0; i < n; i++) {
     const prev = pts[(i-1+n)%n], cur = pts[i], next = pts[(i+1)%n];
+    if (keepSharp && keepSharp(cur)) { desired.push(0); continue; }
     const theta = angleAt(prev, cur, next);
     const halfTan = Math.tan(theta/2);
-    desired.push(halfTan > 1e-4 ? R / halfTan : lens[i]*0.49);
+    desired.push(halfTan > 1e-4 ? targetRadius * Math.min(20, 1/halfTan) : lens[i]*0.49);
   }
 
-  const allocNext = new Array(n).fill(0), allocPrev = new Array(n).fill(0);
-  for (let i = 0; i < n; i++) {
-    const j = (i+1)%n;
-    let a = desired[i], b = desired[j];
-    const edgeLen = lens[i], sum = a+b;
-    if (sum > edgeLen && sum > 0) { const scale = edgeLen/sum; a *= scale; b *= scale; }
-    allocNext[i] = a; allocPrev[j] = b;
+  const alloc = desired.slice();
+  for (let pass = 0; pass < n * 4; pass++) {
+    let changed = false;
+    for (let i = 0; i < n; i++) {
+      const j = (i+1)%n;
+      const sum = alloc[i] + alloc[j];
+      if (sum > lens[i] && sum > 0) {
+        const scale = lens[i] / sum;
+        alloc[i] *= scale;
+        alloc[j] *= scale;
+        changed = true;
+      }
+    }
+    if (!changed) break;
   }
-  const finalD = [];
-  for (let i = 0; i < n; i++) finalD.push(Math.min(allocPrev[i], allocNext[i]));
 
   const out = [];
   for (let i = 0; i < n; i++) {
     const prev = pts[(i-1+n)%n], cur = pts[i], next = pts[(i+1)%n];
-    const d = finalD[i];
-    if (d <= 1e-6) { out.push(cur); continue; }
-    const fPrev = d/lens[(i-1+n)%n], fNext = d/lens[i];
-    const p0 = [cur[0]+(prev[0]-cur[0])*fPrev, cur[1]+(prev[1]-cur[1])*fPrev];
-    const p2 = [cur[0]+(next[0]-cur[0])*fNext, cur[1]+(next[1]-cur[1])*fNext];
-    // A curve controlled by the original vertex still reads as pointed on
-    // acute angles even with full edge budget, because it's inscribed —
-    // it can only approach cur, never truncate past it. For vertices that
-    // got rationed in the negotiation above (the acute ones), blend the
-    // control point toward the p0-p2 chord midpoint instead: a blunter,
-    // deliberately truncated cut rather than one that chases the original
-    // sharp direction. Well-served (obtuse) corners are untouched.
-    const starved = desired[i] > 1e-6 ? Math.max(0, Math.min(1, 1 - d/desired[i])) : 0;
-    const mid = [(p0[0]+p2[0])/2, (p0[1]+p2[1])/2];
-    const blend = 1 - starved * 0.8;
-    const ctrl = [mid[0]+(cur[0]-mid[0])*blend, mid[1]+(cur[1]-mid[1])*blend];
+    const prevLen = lens[(i-1+n)%n], nextLen = lens[i];
+    const d = alloc[i] * roundness;
+    if (d <= 1e-6 || prevLen < 1e-9 || nextLen < 1e-9 || (keepSharp && keepSharp(cur))) { out.push(cur); continue; }
+    const p0 = [cur[0]+(prev[0]-cur[0])*(d/prevLen), cur[1]+(prev[1]-cur[1])*(d/prevLen)];
+    const p2 = [cur[0]+(next[0]-cur[0])*(d/nextLen), cur[1]+(next[1]-cur[1])*(d/nextLen)];
+    const theta = angleAt(prev, cur, next);
+    const ux=(prev[0]-cur[0])/prevLen, uy=(prev[1]-cur[1])/prevLen;
+    const vx=(next[0]-cur[0])/nextLen, vy=(next[1]-cur[1])/nextLen;
+    const bx=ux+vx, by=uy+vy, bLen=Math.hypot(bx,by);
+    if (bLen < 1e-9) { out.push(p0, p2); continue; }
+    const radius = d * Math.tan(theta/2);
+    const centerDist = radius / Math.max(1e-9, Math.sin(theta/2));
+    const cx = cur[0] + (bx/bLen) * centerDist;
+    const cy = cur[1] + (by/bLen) * centerDist;
+    const startAngle = Math.atan2(p0[1]-cy, p0[0]-cx);
+    const cross = (p0[0]-cx)*(p2[1]-cy) - (p0[1]-cy)*(p2[0]-cx);
+    const dir = cross >= 0 ? 1 : -1;
+    const sweep = (Math.PI - theta) * dir;
     for (let s = 0; s <= segs; s++) {
-      const u = s/segs, v = 1-u;
-      out.push([v*v*p0[0]+2*v*u*ctrl[0]+u*u*p2[0], v*v*p0[1]+2*v*u*ctrl[1]+u*u*p2[1]]);
+      const ang = startAngle + sweep * (s/segs);
+      const pt = [cx + Math.cos(ang)*radius, cy + Math.sin(ang)*radius];
+      const last = out[out.length-1];
+      if (!last || Math.hypot(pt[0]-last[0], pt[1]-last[1]) > 1e-9) out.push(pt);
     }
   }
-  return out;
+  return out.length >= 3 ? out : pts;
+}
+
+// Keep every closed opening inside its own convex Voronoi cell with a true
+// inward offset. Scaling a polygon around its centroid undercuts a narrow
+// cell on every side and leaves wide gaps on the far sides; clipping against
+// shifted edge half-planes gives a uniform material web instead.
+function insetConvexPolygon(pts, distance) {
+  if (!pts || pts.length < 3) return null;
+  let twiceArea = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i+1)%pts.length];
+    twiceArea += a[0]*b[1] - b[0]*a[1];
+  }
+  const orient = twiceArea >= 0 ? 1 : -1;
+  const constraints = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i+1)%pts.length];
+    const dx = b[0]-a[0], dy = b[1]-a[1], len = Math.hypot(dx,dy);
+    if (len < 1e-9) return null;
+    const nx = orient > 0 ? -dy/len : dy/len;
+    const ny = orient > 0 ? dx/len : -dx/len;
+    const edgeDistance = Array.isArray(distance) ? distance[i] : distance;
+    constraints.push({ nx, ny, limit: nx*a[0] + ny*a[1] + edgeDistance });
+  }
+  let result = pts.map(([x,y])=>[x,y]);
+  for (const { nx, ny, limit } of constraints) {
+    if (!result.length) return null;
+    const clipped = [];
+    for (let i = 0; i < result.length; i++) {
+      const a = result[i], b = result[(i+1)%result.length];
+      const da = nx*a[0] + ny*a[1] - limit, db = nx*b[0] + ny*b[1] - limit;
+      const insideA = da >= -1e-9, insideB = db >= -1e-9;
+      if (insideA && insideB) clipped.push(b);
+      else if (insideA !== insideB) {
+        const t = da/(da-db);
+        clipped.push([a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t]);
+        if (!insideA && insideB) clipped.push(b);
+      }
+    }
+    result = [];
+    for (const p of clipped) {
+      const prev = result[result.length-1];
+      if (!prev || Math.hypot(p[0]-prev[0],p[1]-prev[1]) > 1e-7) result.push(p);
+    }
+    if (result.length>1 && Math.hypot(result[0][0]-result[result.length-1][0],result[0][1]-result[result.length-1][1]) <= 1e-7) result.pop();
+    if (result.length < 3) return null;
+  }
+  return result.every(p=>Number.isFinite(p[0])&&Number.isFinite(p[1])) ? result : null;
 }
 
 
@@ -537,25 +639,41 @@ function cellShrink(sx, sy, shrinkBase, gradient, wave, wavescale, packBias) {
 }
 
 // Keep every closed opening measurably inside its own convex Voronoi cell.
-// The adaptive cap guarantees a 0.1 canvas-unit inset even when jitter,
-// gradient, or wave controls request near-edge-to-edge packing. The same
-// resulting polygon is used by both previews and SVG export.
+// A true inset gives every side the same 1.5 mm web instead of shrinking
+// distant sides more than the nearest one. If a tiny cell cannot hold the
+// full web, thin its inset instead of dropping the cell: dropping it leaves
+// an empty patch in the web where a small bubble should be. The same shape
+// is used by both previews and SVG export.
 function safeCellShape(i, roundness, sourcePolygons=polygons) {
   const pts=sourcePolygons[i]; if(!pts || pts.length<3) return null;
-  const webWidth=mmToPx(WEB_WIDTH_MM);
-  const halfWeb=webWidth/2;
-  const cx=pts.reduce((sum,p)=>sum+p[0],0)/pts.length;
-  const cy=pts.reduce((sum,p)=>sum+p[1],0)/pts.length;
-  let minInset=Infinity;
-  for(let j=0;j<pts.length;j++){
-    const a=pts[j],b=pts[(j+1)%pts.length],len=Math.hypot(b[0]-a[0],b[1]-a[1]);
-    if(len<1e-9) continue;
-    minInset=Math.min(minInset,Math.abs((b[0]-a[0])*(cy-a[1])-(b[1]-a[1])*(cx-a[0]))/len);
+  const clean=weldShortEdges(pts);
+  if(clean.length<3) return null;
+  const halfWeb=mmToPx(WEB_WIDTH_MM)/2;
+  const bx=borderPxX(), by=borderPxY();
+  const onBoundary=pt=>Math.abs(pt[0]-bx)<0.05||Math.abs(pt[0]-(W-bx))<0.05||
+    Math.abs(pt[1]-by)<0.05||Math.abs(pt[1]-(H-by))<0.05;
+  // Keep edges that sit on the mat opening un-inset and their corners
+  // unrounded, so the cut pattern runs flush to the mat edge instead of
+  // leaving a material border around the art.
+  const edgeOnBoundary=clean.map((a,j)=>{
+    const b=clean[(j+1)%clean.length];
+    return (Math.abs(a[0]-bx)<0.05&&Math.abs(b[0]-bx)<0.05)||
+      (Math.abs(a[0]-(W-bx))<0.05&&Math.abs(b[0]-(W-bx))<0.05)||
+      (Math.abs(a[1]-by)<0.05&&Math.abs(b[1]-by)<0.05)||
+      (Math.abs(a[1]-(H-by))<0.05&&Math.abs(b[1]-(H-by))<0.05);
+  });
+  const finiteShape=shape=>shape && shape.length>=3 &&
+    shape.every(p=>Number.isFinite(p[0])&&Number.isFinite(p[1])) &&
+    polyArea(shape)>1e-6;
+  for(const fraction of [1,0.5,0.25,0]) {
+    const distances=clean.map((_,j)=>edgeOnBoundary[j]?0:halfWeb*fraction);
+    const inset=insetConvexPolygon(clean,distances);
+    if(!inset) continue;
+    const rounded=roundCorners(weldShortEdges(inset),roundness,8,onBoundary);
+    if(finiteShape(rounded)) return rounded;
   }
-  if(!Number.isFinite(minInset)||minInset<=halfWeb) return null;
-  const scale=1-halfWeb/minInset;
-  if(scale<=0) return null;
-  return roundCorners(weldShortEdges(shrinkPoly(pts,scale)),roundness);
+  const fallback=roundCorners(clean,roundness,8,onBoundary);
+  return finiteShape(fallback)?fallback:clean;
 }
 
 // ── Generate & draw ──────────────────────────────────────────────
@@ -622,7 +740,7 @@ function buildSvg() {
     }
   }
   const reference=`${stockWIn} × ${stockHIn} in sheet; ${panelWIn} × ${panelHIn} in mats; ${artWIn} × ${artHIn} in visible openings; ${positions.length} copies`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${reference}" data-scale="100%"><title>Voronoi Web Fabricator Sheet</title><desc>Reference size ${reference}. Each mat is ${panelWIn} × ${panelHIn} in, with a 1 in border on every side around the visible opening. Four 0.125 in guide holes per mat, centers 0.25 in from panel corners. Red vector lines are cuts, stroke width 0.025 mm. Shared panel edges are included once. Each artwork is inset 0.75 mm from its visible boundary. The preview's color fills are omitted.</desc>${paths}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${reference}" data-scale="100%"><title>Voronoi Web Fabricator Sheet</title><desc>Reference size ${reference}. Each mat is ${panelWIn} × ${panelHIn} in, with a 1 in border on every side around the visible opening. Four 0.125 in guide holes per mat, centers 0.25 in from panel corners. Red vector lines are cuts, stroke width 0.025 mm. Shared panel edges are included once. Artwork fills the visible opening up to the mat edge. The preview's color fills are omitted.</desc>${paths}</svg>`;
 }
 
 // ── Wiring ───────────────────────────────────────────────────────
@@ -634,12 +752,32 @@ const fullscreenButton=document.getElementById('btn_fullscreen');
 fullscreenButton.onclick=async()=>{if(document.fullscreenElement===canvas) await document.exitFullscreen(); else if(canvas.requestFullscreen) await canvas.requestFullscreen();};
 document.addEventListener('fullscreenchange',()=>{fullscreenButton.textContent=document.fullscreenElement===canvas?'Exit full size view (Esc)':'⛶ Full size view';});
 
-// Geometry controls rebuild the deterministic point field.
-['s_layout','s_count','s_breakup','s_hierarchy','s_contour','s_softness','s_seed','s_attractors','s_placement','s_ax','s_ay','s_strength','s_spread'].forEach(id => {
+// Geometry controls rebuild the deterministic point field. Boundary softness
+// only changes corner rounding, so it redraws the existing cells instead of
+// regenerating seeds and Voronoi polygons.
+const softnessEl=document.getElementById('s_softness');
+const softnessValue=document.getElementById('v_softness');
+let lastSoftness=softnessEl.value;
+const updateSoftness=()=>{
+  softnessValue.textContent=softnessEl.value;
+  if(softnessEl.value===lastSoftness) return;
+  lastSoftness=softnessEl.value;
+  draw();
+};
+softnessEl.oninput=updateSoftness;
+softnessEl.onchange=updateSoftness;
+['s_layout','s_count','s_breakup','s_hierarchy','s_contour','s_seed','s_attractors','s_placement','s_ax','s_ay','s_strength','s_spread'].forEach(id => {
   const el = document.getElementById(id);
   const value = document.getElementById('v_'+id.slice(2));
-  el.oninput = () => { if(value) value.textContent = el.value; generate(); };
-  el.onchange = () => { if(value) value.textContent = el.value; generate(); };
+  let lastGenerated=null;
+  const update=()=>{
+    if(value) value.textContent = el.value;
+    if(el.value===lastGenerated) return;
+    lastGenerated=el.value;
+    generate();
+  };
+  el.oninput = update;
+  el.onchange = update;
 });
 function updateAttractorControls() {
   const hasAttractor=+document.getElementById('s_attractors').value>0;
