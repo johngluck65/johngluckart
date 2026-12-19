@@ -65,6 +65,14 @@
   #btn_undo_seed:disabled { opacity: .45; cursor: default; }
   #btn_clear_bg_photo, #btn_clear_l1_photo { flex: 0 0 auto; padding: 6px 12px; background: #333; color: #e8e8e0; }
   #upload_bg, #upload_l1 { flex: 1; min-width: 0; color: #aaa; font: 12px Georgia,serif; }
+  .ctrl input[type=number] { width: 80px; background: #333; color: #e8e8e0; border: 1px solid #444; border-radius: 4px; padding: 4px 8px; font-size: 13px; font-family: inherit; }
+  #btn_animate { background: #F5C800; color: #1a1a1a; font-weight: bold; }
+  #anim_slider_list { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; padding-right: 4px; }
+  .anim-row { display: flex; align-items: center; gap: 8px; }
+  .anim-row input[type=checkbox] { flex: 0 0 auto; accent-color: #F5C800; }
+  .anim-row .anim-name { flex: 1; min-width: 0; font-size: 12px; letter-spacing: 0.02em; color: #aaa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .anim-row input[type=number] { width: 68px; flex: 0 0 auto; padding: 3px 6px; font-size: 12px; }
+  .anim-row .anim-arrow { color: #666; font-size: 11px; flex: 0 0 auto; }
   .note { font-size: 11px; color: #555; text-align: center; letter-spacing: 0.04em; }
   .help-wrap { position: relative; display: inline-flex; flex: 0 0 auto; }
   .help-trigger { flex: 0 0 20px; width: 20px; height: 20px; padding: 0; border: 1px solid #777; border-radius: 50%; color: #ddd; background: #333; font: 12px/18px Georgia,serif; letter-spacing: 0; }
@@ -205,6 +213,17 @@
   </div>
   <p class="note">The background shows through the cut openings; layer 1 is the paper web. Angle runs from the first color toward the second; in radial mode it moves the color center. Brightness sets how dark or light each color is.</p>
   <hr class="divider">
+  <p class="section-label">animate</p>
+  <p class="note">Tick any sliders to sweep them together from A to B. Each ticked slider starts at its A value and ends at its B value, then returns to where it was before recording.</p>
+  <div id="anim_slider_list"></div>
+  <div class="ctrl"><label for="s_anim_duration">duration (sec)</label><input id="s_anim_duration" type="number" min="0.1" step="any" value="4"></div>
+  <div class="ctrl"><label for="s_anim_fps">frame rate</label><select id="s_anim_fps"><option value="12">12 fps</option><option value="24">24 fps</option><option value="30" selected>30 fps</option><option value="60">60 fps</option></select></div>
+  <div class="ctrl"><label for="s_anim_format">format</label><select id="s_anim_format"><option value="webm">WebM video</option><option value="mp4">MP4 video</option><option value="gif">Animated GIF</option></select></div>
+  <div class="btn-row">
+    <button id="btn_animate" type="button">● Record animation</button>
+  </div>
+  <p id="anim_status" class="note" aria-live="polite">Pick at least one slider, then record.</p>
+  <hr class="divider">
   <p class="section-label">download</p>
   <div class="btn-row">
     <button id="btn_download_image" type="button">⬇ Download image (PNG)</button>
@@ -276,6 +295,9 @@ function applyPreviewSizing() {
   canvas.classList.toggle('square',previewSizing.value==='square');
 }
 let W = 0, H = 0, PPI = 1, designWIn = 0, designHIn = 0, panelWIn = 0, panelHIn = 0, artXIn = 0, artYIn = 0;
+// While an animation frame sets several sliders, hold rendering until every
+// value is applied, then regenerate or redraw once instead of once per slider.
+let renderBatchDepth = 0, renderBatchNeedsGenerate = false;
 let densityAreaIn2 = 4*4;
 let stockWIn = 22, stockHIn = 15, sheetW = 2400, sheetH = 1800;
 let seeds = [], polygons = [], designs = [], packPositions = [], packedLayout = null;
@@ -1040,6 +1062,7 @@ function cutoutCellIsValid(i) {
 
 // ── Generate & draw ──────────────────────────────────────────────
 function generate() {
+  if(renderBatchDepth) {renderBatchNeedsGenerate=true;return;}
   prepareLayout();
   designs=[];
   const pieceCount=Math.min(packPositions.length,80);
@@ -1111,6 +1134,7 @@ function estimateLaserMinutes() {
 }
 
 function draw() {
+  if(renderBatchDepth) return;
   // Frame the whole piece. There is no mat on this generator: the panel is
   // the artwork, so the preview is the cut rectangle and nothing else. The
   // earlier tight crop to the cut geometry changed the scale a layout was
@@ -1232,6 +1256,7 @@ function updateFillControls(key) {
   const isPhoto=document.getElementById(`s_${key}_fill`).value==='photo';
   document.getElementById(`${key}_gradient_controls`).hidden=isPhoto;
   document.getElementById(`${key}_photo_controls`).hidden=!isPhoto;
+  refreshAnimRowVisibility();
 }
 
 function copyManualOverrides(source=manualSeedOverrides) {
@@ -1529,6 +1554,7 @@ function updatePoissonCenterVisibility() {
   document.getElementById('poisson_center_x_ctrl').hidden=!visible;
   document.getElementById('poisson_center_y_ctrl').hidden=!visible;
   document.getElementById('poisson_center_note').hidden=!visible;
+  refreshAnimRowVisibility();
 }
 ['s_poisson_x','s_poisson_y'].forEach(id=>{
   const el=document.getElementById(id),value=document.getElementById('v_'+id.slice(2));
@@ -1547,8 +1573,380 @@ document.getElementById('s_manual_mode').onchange=()=>{
   draw();
 };
 document.getElementById('btn_undo_seed').onclick=undoManualSeedEdit;
+
+// ── Slider animation / recording ─────────────────────────────────
+// Every range slider in the panel can be added to an A→B sweep. All ticked
+// sliders are driven together from their A value to their B value over the
+// requested duration. Values are applied through the same input events the
+// UI already listens to, so swatches, labels, and the preview stay in sync.
+const animStatus=document.getElementById('anim_status');
+const btnAnimate=document.getElementById('btn_animate');
+const animSliderList=document.getElementById('anim_slider_list');
+const animSliders=[];
+
+function animationSliderName(el) {
+  const label=el.closest('.ctrl')?.querySelector('label')?.textContent||el.id;
+  let name=label.replace(/\s+/g,' ').trim();
+  if(el.id.startsWith('s_bg_')) name='background · '+name;
+  else if(el.id.startsWith('s_l1_')) name='layer 1 · '+name;
+  return name;
+}
+
+document.querySelectorAll('.panel input[type=range]').forEach(el=>{
+  const name=animationSliderName(el);
+  const row=document.createElement('div');
+  row.className='anim-row';
+  const check=document.createElement('input');
+  check.type='checkbox';
+  check.setAttribute('aria-label',`Animate ${name}`);
+  const nameEl=document.createElement('span');
+  nameEl.className='anim-name';
+  nameEl.textContent=name;
+  nameEl.title=name;
+  const makeValue=which=>{
+    const input=document.createElement('input');
+    input.type='number';
+    input.min=el.min;
+    input.max=el.max;
+    input.step=el.step||'1';
+    input.value=el.value;
+    input.title=which==='A'?'Start value':'End value';
+    input.setAttribute('aria-label',`${name} ${which==='A'?'start':'end'} value`);
+    return input;
+  };
+  const a=makeValue('A'), b=makeValue('B');
+  const arrow=document.createElement('span');
+  arrow.className='anim-arrow';
+  arrow.textContent='→';
+  row.append(check,nameEl,a,arrow,b);
+  animSliderList.appendChild(row);
+  animSliders.push({el,row,check,a,b});
+});
+
+function refreshAnimRowVisibility() {
+  if(!animSliders.length) return;
+  for(const item of animSliders) item.row.hidden=!!item.el.closest('[hidden]');
+}
+
+function snapSliderValue(el,value) {
+  const min=el.min===''?0:Number(el.min);
+  const max=el.max===''?100:Number(el.max);
+  let v=Math.max(min,Math.min(max,value));
+  const step=el.step==='any'?0:Number(el.step);
+  if(step>0) v=min+Math.round((v-min)/step)*step;
+  return Number(v.toFixed(6));
+}
+
+function readAnimEndpoint(input,el) {
+  const raw=input.value.trim();
+  const value=raw===''?NaN:Number(raw);
+  return snapSliderValue(el,Number.isFinite(value)?value:Number(el.value));
+}
+
+function applyBatched(actions) {
+  renderBatchDepth++;
+  try {
+    if(typeof actions==='function') actions();
+    else for(const action of actions) action();
+  } finally {
+    renderBatchDepth--;
+  }
+  if(renderBatchNeedsGenerate) {
+    renderBatchNeedsGenerate=false;
+    generate();
+  } else {
+    draw();
+  }
+}
+
+function setSliderFromAnimation(el,value) {
+  const snapped=String(snapSliderValue(el,value));
+  if(el.value===snapped) return;
+  el.value=snapped;
+  el.dispatchEvent(new Event('input',{bubbles:true}));
+}
+
+function applyAnimationFrame(active,t) {
+  applyBatched(()=>{
+    for(const item of active) {
+      setSliderFromAnimation(item.el,item.a+(item.b-item.a)*t);
+    }
+  });
+}
+
+function supportedVideoMime(format) {
+  if(typeof MediaRecorder==='undefined') return null;
+  const candidates=format==='mp4'
+    ? ['video/mp4;codecs=avc1.42E01E','video/mp4;codecs=avc1','video/mp4']
+    : ['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+  for(const type of candidates) {
+    try { if(MediaRecorder.isTypeSupported(type)) return type; } catch{}
+  }
+  return null;
+}
+
+async function recordVideoAnimation(active,duration,fps,format) {
+  const mime=supportedVideoMime(format);
+  if(!mime) throw new Error(`${format.toUpperCase()} recording is not supported in this browser. Try WebM or GIF.`);
+  applyAnimationFrame(active,0);
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const stream=canvas.captureStream(fps);
+  let recorder;
+  try {
+    recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:8_000_000});
+  } catch(err) {
+    stream.getTracks().forEach(track=>track.stop());
+    throw err;
+  }
+  const chunks=[];
+  recorder.ondataavailable=event=>{ if(event.data&&event.data.size) chunks.push(event.data); };
+  const stopped=new Promise((resolve,reject)=>{
+    recorder.onstop=resolve;
+    recorder.onerror=event=>reject(event.error||new Error('recording failed'));
+  });
+  recorder.start();
+  try {
+    await new Promise(resolve=>{
+      const start=performance.now();
+      const step=now=>{
+        const t=Math.min(1,(now-start)/(duration*1000));
+        applyAnimationFrame(active,t);
+        animStatus.textContent=`Recording ${format.toUpperCase()} · ${(t*duration).toFixed(1)} / ${duration.toFixed(1)} s`;
+        if(t<1) {
+          requestAnimationFrame(step);
+        } else {
+          // Hold the final frame briefly so the encoder receives it.
+          setTimeout(resolve,Math.max(80,Math.round(600/fps)));
+        }
+      };
+      requestAnimationFrame(step);
+    });
+  } finally {
+    if(recorder.state!=='inactive') recorder.stop();
+  }
+  try { await stopped; } finally { stream.getTracks().forEach(track=>track.stop()); }
+  if(!chunks.length) throw new Error('The browser produced no video data.');
+  const extension=format==='mp4'?'mp4':'webm';
+  return {blob:new Blob(chunks,{type:recorder.mimeType||mime}),filename:`voronoi-image-web-animation.${extension}`};
+}
+
+// GIF support: a small dependency-free GIF89a encoder. Frames use a fixed
+// 6×6×6 colour cube plus a grey ramp, quantized through a 5-bit RGB lookup
+// table (fast, and good enough for these smooth gradients).
+let gifPaletteCache=null;
+let gifLzwTable=null;
+
+function gifPaletteAndLut() {
+  if(gifPaletteCache) return gifPaletteCache;
+  const palette=new Uint8Array(256*3);
+  const levels=[0,51,102,153,204,255];
+  let count=0;
+  for(let r=0;r<6;r++) for(let g=0;g<6;g++) for(let b=0;b<6;b++) {
+    palette[count*3]=levels[r];
+    palette[count*3+1]=levels[g];
+    palette[count*3+2]=levels[b];
+    count++;
+  }
+  for(let i=0;i<40;i++) {
+    const v=Math.round(i*255/39);
+    palette[count*3]=v;
+    palette[count*3+1]=v;
+    palette[count*3+2]=v;
+    count++;
+  }
+  const pr=new Int16Array(256),pg=new Int16Array(256),pb=new Int16Array(256);
+  for(let i=0;i<256;i++) {
+    pr[i]=palette[i*3]; pg[i]=palette[i*3+1]; pb[i]=palette[i*3+2];
+  }
+  const lut=new Uint8Array(32768);
+  for(let r=0;r<32;r++) {
+    const rv=(r<<3)|(r>>2);
+    for(let g=0;g<32;g++) {
+      const gv=(g<<3)|(g>>2);
+      for(let b=0;b<32;b++) {
+        const bv=(b<<3)|(b>>2);
+        let best=0,bestD=0x7fffffff;
+        for(let i=0;i<256;i++) {
+          const dr=rv-pr[i],dg=gv-pg[i],db=bv-pb[i];
+          const d=dr*dr+dg*dg+db*db;
+          if(d<bestD) { bestD=d; best=i; if(d===0) break; }
+        }
+        lut[(r<<10)|(g<<5)|b]=best;
+      }
+    }
+  }
+  gifPaletteCache={palette,lut};
+  return gifPaletteCache;
+}
+
+function gifLzwEncode(indices) {
+  if(!gifLzwTable) gifLzwTable=new Int32Array(1<<20);
+  const table=gifLzwTable;
+  const used=[];
+  let out=new Uint8Array(Math.max(4096,indices.length));
+  let outPos=0,bitBuf=0,bitCount=0;
+  const writeByte=byte=>{
+    if(outPos>=out.length) {
+      const bigger=new Uint8Array(out.length*2);
+      bigger.set(out);
+      out=bigger;
+    }
+    out[outPos++]=byte;
+  };
+  const emit=(code,size)=>{
+    bitBuf|=code<<bitCount;
+    bitCount+=size;
+    while(bitCount>=8) {
+      writeByte(bitBuf&255);
+      bitBuf>>>=8;
+      bitCount-=8;
+    }
+  };
+  const clearCode=256,eofCode=257;
+  let codeSize=9,nextCode=258;
+  emit(clearCode,codeSize);
+  let prefix=indices[0];
+  for(let i=1;i<indices.length;i++) {
+    const k=indices[i];
+    const key=(prefix<<8)|k;
+    const found=table[key];
+    if(found) { prefix=found; continue; }
+    emit(prefix,codeSize);
+    if(nextCode<4096) {
+      table[key]=nextCode;
+      used.push(key);
+      nextCode++;
+      if(nextCode>(1<<codeSize)&&codeSize<12) codeSize++;
+    } else {
+      emit(clearCode,codeSize);
+      for(const keyToClear of used) table[keyToClear]=0;
+      used.length=0;
+      nextCode=258;
+      codeSize=9;
+    }
+    prefix=k;
+  }
+  emit(prefix,codeSize);
+  emit(eofCode,codeSize);
+  if(bitCount>0) writeByte(bitBuf&255);
+  for(const keyToClear of used) table[keyToClear]=0;
+  return out.subarray(0,outPos);
+}
+
+function gifHeader(width,height,palette) {
+  const bytes=new Uint8Array(13+768+19);
+  let p=0;
+  const writeAscii=text=>{ for(let i=0;i<text.length;i++) bytes[p++]=text.charCodeAt(i); };
+  writeAscii('GIF89a');
+  bytes[p++]=width&255; bytes[p++]=(width>>8)&255;
+  bytes[p++]=height&255; bytes[p++]=(height>>8)&255;
+  bytes[p++]=0xF7; // global color table, 256 colours
+  bytes[p++]=0; bytes[p++]=0;
+  bytes.set(palette,p); p+=768;
+  bytes[p++]=0x21; bytes[p++]=0xFF; bytes[p++]=0x0B;
+  writeAscii('NETSCAPE2.0');
+  bytes[p++]=0x03; bytes[p++]=0x01; bytes[p++]=0x00; bytes[p++]=0x00; bytes[p++]=0x00;
+  return bytes.subarray(0,p);
+}
+
+function gifFrameChunk(indices,width,height,delayCs) {
+  const compressed=gifLzwEncode(indices);
+  const subCount=Math.ceil(compressed.length/255);
+  const chunk=new Uint8Array(8+10+1+compressed.length+subCount+1);
+  let p=0;
+  chunk[p++]=0x21; chunk[p++]=0xF9; chunk[p++]=0x04; chunk[p++]=0x04;
+  chunk[p++]=delayCs&255; chunk[p++]=(delayCs>>8)&255; chunk[p++]=0; chunk[p++]=0;
+  chunk[p++]=0x2C;
+  chunk[p++]=0; chunk[p++]=0; chunk[p++]=0; chunk[p++]=0;
+  chunk[p++]=width&255; chunk[p++]=(width>>8)&255;
+  chunk[p++]=height&255; chunk[p++]=(height>>8)&255;
+  chunk[p++]=0;
+  chunk[p++]=8;
+  let offset=0;
+  while(offset<compressed.length) {
+    const len=Math.min(255,compressed.length-offset);
+    chunk[p++]=len;
+    chunk.set(compressed.subarray(offset,offset+len),p);
+    p+=len;
+    offset+=len;
+  }
+  chunk[p++]=0;
+  return chunk;
+}
+
+function quantizeGifFrame(imageData,lut) {
+  const data=imageData.data;
+  const indices=new Uint8Array(data.length>>2);
+  for(let i=0,j=0;i<data.length;i+=4,j++) {
+    indices[j]=lut[((data[i]>>3)<<10)|((data[i+1]>>3)<<5)|(data[i+2]>>3)];
+  }
+  return indices;
+}
+
+async function recordGifAnimation(active,duration,fps) {
+  animStatus.textContent='Preparing GIF palette…';
+  await new Promise(resolve=>setTimeout(resolve,0));
+  const {palette,lut}=gifPaletteAndLut();
+  const width=canvas.width,height=canvas.height;
+  const frameCount=Math.max(2,Math.round(duration*fps));
+  const parts=[gifHeader(width,height,palette)];
+  for(let i=0;i<frameCount;i++) {
+    applyAnimationFrame(active,i/(frameCount-1));
+    const indices=quantizeGifFrame(ctx.getImageData(0,0,width,height),lut);
+    const delayCs=Math.max(1,Math.round(100*(i+1)/fps)-Math.round(100*i/fps));
+    parts.push(gifFrameChunk(indices,width,height,delayCs));
+    animStatus.textContent=`Rendering GIF · frame ${i+1} / ${frameCount}`;
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  parts.push(new Uint8Array([0x3B]));
+  return {blob:new Blob(parts,{type:'image/gif'}),filename:'voronoi-image-web-animation.gif'};
+}
+
+btnAnimate.onclick=async()=>{
+  if(btnAnimate.disabled) return;
+  const duration=Number(document.getElementById('s_anim_duration').value);
+  if(!Number.isFinite(duration)||duration<=0) {
+    animStatus.textContent='Enter a duration greater than 0 seconds.';
+    return;
+  }
+  const fps=Number(document.getElementById('s_anim_fps').value);
+  const format=document.getElementById('s_anim_format').value;
+  const active=[];
+  for(const item of animSliders) {
+    if(!item.check.checked) continue;
+    active.push({el:item.el,a:readAnimEndpoint(item.a,item.el),b:readAnimEndpoint(item.b,item.el)});
+  }
+  if(!active.length) {
+    animStatus.textContent='Tick at least one slider to animate.';
+    return;
+  }
+  const originals=active.map(item=>({el:item.el,value:item.el.value}));
+  btnAnimate.disabled=true;
+  btnAnimate.textContent='● Recording…';
+  try {
+    const result=format==='gif'
+      ? await recordGifAnimation(active,duration,fps)
+      : await recordVideoAnimation(active,duration,fps,format);
+    Fab.downloadBlob(result.blob,result.filename);
+    animStatus.textContent=`Saved ${result.filename} · ${(result.blob.size/1048576).toFixed(2)} MB.`;
+  } catch(err) {
+    animStatus.textContent=`Could not record: ${err?.message||'unknown error'}`;
+  } finally {
+    applyBatched(()=>{
+      for(const item of originals) {
+        if(item.el.value===item.value) continue;
+        item.el.value=item.value;
+        item.el.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    });
+    btnAnimate.disabled=false;
+    btnAnimate.textContent='● Record animation';
+  }
+};
+
 updatePoissonCenterVisibility();
 fillLayerKeys.forEach(updateFillControls);
+refreshAnimRowVisibility();
 Fab.enableRangeKeyboard(document);
 if(!previewOnly) {
   // Start from the shape of the device being used. The selector still
