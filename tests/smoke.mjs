@@ -78,6 +78,53 @@ const V2_CHECKS = `<script>${REPORT}
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     out.svgParses = !doc.querySelector('parsererror');
     out.svgBadValues = /NaN|Infinity|undefined/.test(svg);
+    // Strong attractors used to squeeze cells into pinholes. Check the max
+    // strength at max softness still keeps every requested cell and a usable
+    // opening width rather than dropping the pinched cells.
+    document.getElementById('s_softness').value = '100';
+    document.getElementById('s_strength').value = '10';
+    generate();
+    let minWidth = Infinity, cells = 0, missing = 0, seeds = 0;
+    for (const design of panelDesigns) {
+      seeds += design.seeds.length;
+      for (let i = 0; i < design.polygons.length; i++) {
+        if (!design.polygons[i]) continue;
+        cells++;
+        const shape = safeCellShape(i, 1, design.polygons);
+        if (!shape || shape.length < 3) { missing++; continue; }
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const pt of shape) {
+          minX = Math.min(minX, pt[0]); maxX = Math.max(maxX, pt[0]);
+          minY = Math.min(minY, pt[1]); maxY = Math.max(maxY, pt[1]);
+        }
+        minWidth = Math.min(minWidth, Math.min(maxX - minX, maxY - minY));
+      }
+    }
+    out.attractorOpenings = {
+      cells, missing, seeds,
+      minWidthMm: +(minWidth * 25.4 / PPI).toFixed(2)
+    };
+    const materialSelect = document.getElementById('s_material');
+    const sheetSelect = document.getElementById('s_sheet');
+    const materialValues = [...materialSelect.options].map(o => o.value);
+    materialSelect.value = 'aluminum';
+    materialSelect.dispatchEvent(new Event('change'));
+    const aluminum = {
+      sheet: sheetSelect.value,
+      sheetDims: [stockWIn, stockHIn],
+      web: webWidthMm,
+      maxCells: +document.getElementById('s_count').max,
+      count: +document.getElementById('s_count').value,
+      panels: panelLayout().length,
+      canvas: [canvas.width, canvas.height]
+    };
+    materialSelect.value = 'paper';
+    materialSelect.dispatchEvent(new Event('change'));
+    out.materials = {
+      values: materialValues,
+      paperSheets: [...sheetSelect.options].map(o => o.value),
+      aluminum
+    };
   } catch (err) {
     out.fatal = String((err && err.stack) || err);
   }
@@ -276,6 +323,19 @@ function checkV2(r) {
     want: b.svgHash,
     hint: 'If the change was intended, update tests/baselines.json.'
   });
+  const openings = r.attractorOpenings;
+  check('v2: strong attractors keep every cell', openings &&
+    openings.cells === openings.seeds && openings.missing === 0, openings);
+  check('v2: strong attractors do not pinch openings',
+    openings && openings.minWidthMm >= 2.4, openings);
+  check('v2: material choices and paper sheets available',
+    r.materials && same(r.materials.values, ['paper', 'wood', 'acrylic', 'aluminum']) &&
+    same(r.materials.paperSheets, ['30x22', '22x15']), r.materials);
+  const aluminum = r.materials && r.materials.aluminum;
+  check('v2: material switches sheet, web width, and cell capacity', aluminum &&
+    aluminum.sheet === '24x12' && same(aluminum.sheetDims, [24, 12]) &&
+    aluminum.web === 3 && aluminum.panels === 3 && aluminum.maxCells < 230 &&
+    aluminum.count <= aluminum.maxCells && same(aluminum.canvas, [2400, 1200]), aluminum);
 }
 
 function checkV3(r) {
