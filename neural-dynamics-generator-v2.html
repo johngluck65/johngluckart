@@ -96,7 +96,7 @@
   <div class="ctrl"><label>material</label><select id="s_material"></select></div>
   <div class="ctrl"><label>sheet size</label><select id="s_sheet"></select></div>
   <p class="note" id="material_info">Standard sheet sizes, cut spacing, and cell capacity follow the selected material.</p>
-  <div class="ctrl"><label>minimum mat size</label><select id="s_frame"></select></div>
+  <div class="ctrl"><label id="size_label">minimum mat size</label><select id="s_frame"></select></div>
   <p class="note" id="layout_info">The visible art opening is set by the selected mat size.</p>
   <hr class="divider">
   <p class="section-label">variable-density cellular field</p>
@@ -121,7 +121,7 @@
   <hr class="divider">
   <p class="section-label">cell geometry</p>
   <div class="btn-row"><button id="btn_gen">↻ regenerate</button><button id="btn_svg">⬇ Fabricator SVG</button></div>
-  <p class="note">Preview shows the artwork centered in the mat border. Fabricator SVG uses red 0.025 mm cut paths at the selected standard frame size, with the pattern running flush to the mat opening edge.</p>
+  <p class="note" id="preview_note">Preview shows the artwork centered in the mat border. Fabricator SVG uses red 0.025 mm cut paths at the selected standard frame size, with the pattern running flush to the mat opening edge.</p>
 </div>
 </main>
 <script src="assets/fab-core.js"></script>
@@ -133,31 +133,35 @@ let panelWIn=6, panelHIn=6, artWIn=4, artHIn=4;
 let stockWIn=30, stockHIn=22;
 let sheetW=3000, sheetH=2200, packCols=4, packRows=3, packXIn=3, packYIn=2;
 const FRAME_SIZES=[[6,6],[6,8],[8,8],[8,10],[8,12],[10,10],[10,12],[10,14],[11,14],[12,12],[12,14],[14,12],[14,14],[16,12],[16,14],[18,14],[20,14]];
+// Paper is framed with a mat. Wood, acrylic, and aluminum are unframed pieces:
+// the selected size is the cut piece itself, and its solid perimeter border is
+// sized to support the web — thin bendable aluminum needs the least material,
+// while rigid wood needs a wider rim so it does not snap under its own weight.
 const MATERIAL_PROFILES={
-  paper:{label:'paper',detail:'heavy art paper',webWidthMm:1.5,sheets:[
+  paper:{label:'paper',detail:'heavy art paper',webWidthMm:1.5,borderIn:1,hasMat:true,previewColor:'#e9e5dc',sheets:[
     {label:'30 × 22 in (full sheet)',w:30,h:22},
     {label:'22 × 15 in (half sheet)',w:22,h:15}
   ]},
-  wood:{label:'wood',detail:'3 mm basswood plywood',webWidthMm:2.5,sheets:[
+  wood:{label:'wood',detail:'3 mm basswood plywood',webWidthMm:2.5,borderIn:0.75,hasMat:false,previewColor:'#d8bc8a',sheets:[
     {label:'24 × 12 in',w:24,h:12},
     {label:'24 × 18 in',w:24,h:18},
     {label:'12 × 12 in',w:12,h:12}
   ]},
-  acrylic:{label:'acrylic',detail:'3 mm cast acrylic',webWidthMm:2.0,sheets:[
+  acrylic:{label:'acrylic',detail:'3 mm cast acrylic',webWidthMm:2.0,borderIn:0.5,hasMat:false,previewColor:'#d3e2e8',sheets:[
     {label:'24 × 36 in',w:24,h:36},
     {label:'24 × 12 in',w:24,h:12},
     {label:'24 × 18 in',w:24,h:18}
   ]},
-  aluminum:{label:'aluminum',detail:'0.8 mm (0.032 in) thin sheet',webWidthMm:3.0,sheets:[
+  aluminum:{label:'aluminum',detail:'0.8 mm (0.032 in) thin sheet',webWidthMm:3.0,borderIn:0.375,hasMat:false,previewColor:'#cfd4d8',sheets:[
     {label:'24 × 12 in',w:24,h:12},
     {label:'24 × 24 in',w:24,h:24},
     {label:'12 × 12 in',w:12,h:12}
   ]}
 };
-const MIN_MAT_BORDER_IN=1;
 const MIN_OPENING_WIDTH_MM=2.5;
 const MAX_CELL_COUNT=420, MIN_CELL_COUNT=90, MAX_SEED_PACKING=0.46;
 let webWidthMm=MATERIAL_PROFILES.paper.webWidthMm;
+let borderIn=MATERIAL_PROFILES.paper.borderIn;
 const GUIDE_HOLE_DIAMETER_IN=0.125, GUIDE_HOLE_OFFSET_IN=0.25;
 function mmToPx(mm) { return Fab.mmToPx(mm, PPI); }
 function borderPxX() { return ((panelWIn-artWIn)/2)*PPI; }
@@ -226,10 +230,11 @@ function updateFabricationLayout() {
   const material=currentMaterialProfile();
   const sheet=currentSheetProfile();
   webWidthMm=material.webWidthMm;
+  borderIn=material.borderIn;
   stockWIn=sheet.w; stockHIn=sheet.h;
   [panelWIn,panelHIn]=frameSelect.value.split('x').map(Number);
-  artWIn=panelWIn-2*MIN_MAT_BORDER_IN;
-  artHIn=panelHIn-2*MIN_MAT_BORDER_IN;
+  artWIn=panelWIn-2*borderIn;
+  artHIn=panelHIn-2*borderIn;
   W=panelWIn*PPI; H=panelHIn*PPI;
   sheetW=stockWIn*PPI; sheetH=stockHIn*PPI;
   canvas.width=sheetW; canvas.height=sheetH;
@@ -237,11 +242,22 @@ function updateFabricationLayout() {
   const maxCells=updateCellCountLimit();
   const materialLabel=document.getElementById('material_label');
   if(materialLabel) materialLabel.textContent=`${material.label} · ${stockWIn} × ${stockHIn} in`;
+  const borderNote=material.hasMat
+    ? '1 in mat border on each side'
+    : `${borderIn} in support border on each side · no mat, unframed`;
   const materialInfo=document.getElementById('material_info');
-  if(materialInfo) materialInfo.textContent=`${material.detail} · ${webWidthMm.toFixed(1)} mm web between openings · up to ${maxCells} cells per piece.`;
+  if(materialInfo) materialInfo.textContent=`${material.detail} · ${webWidthMm.toFixed(1)} mm web between openings · ${borderNote} · up to ${maxCells} cells per piece.`;
+  const sizeLabel=document.getElementById('size_label');
+  if(sizeLabel) sizeLabel.textContent=material.hasMat?'minimum mat size':'piece size';
+  const previewNote=document.getElementById('preview_note');
+  if(previewNote) previewNote.textContent=material.hasMat
+    ? 'Preview shows the artwork centered in the mat border. Fabricator SVG uses red 0.025 mm cut paths at the selected standard frame size, with the pattern running flush to the mat opening edge.'
+    : `Preview shows each unframed ${material.label} piece with the artwork running flush to its ${borderIn} in solid support border. Fabricator SVG uses red 0.025 mm cut paths at the selected piece size.`;
   const layoutInfo=document.getElementById('layout_info');
-  if(copies>0) layoutInfo.textContent=`${copies} pieces fit on the ${stockWIn} × ${stockHIn} in ${material.label} sheet. Visible art opening: ${artWIn} × ${artHIn} in, with a 1 in mat border on each side; four 1/8 in guide holes per piece.`;
-  else layoutInfo.textContent=`No ${panelWIn} × ${panelHIn} in piece fits on the ${stockWIn} × ${stockHIn} in ${material.label} sheet — choose a smaller mat size.`;
+  if(copies>0) layoutInfo.textContent=material.hasMat
+    ? `${copies} pieces fit on the ${stockWIn} × ${stockHIn} in ${material.label} sheet. Visible art opening: ${artWIn} × ${artHIn} in, with a 1 in mat border on each side; four 1/8 in guide holes per piece.`
+    : `${copies} pieces fit on the ${stockWIn} × ${stockHIn} in ${material.label} sheet. Each unframed piece is ${panelWIn} × ${panelHIn} in with a ${borderIn} in solid support border on each side; artwork opening: ${artWIn} × ${artHIn} in; four 1/8 in guide holes per piece.`;
+  else layoutInfo.textContent=`No ${panelWIn} × ${panelHIn} in piece fits on the ${stockWIn} × ${stockHIn} in ${material.label} sheet — choose a smaller ${material.hasMat?'mat':'piece'} size.`;
   generate();
 }
 let seeds = [], polygons = [], panelDesigns = [];
@@ -837,10 +853,10 @@ function generate() {
 
 function drawPanelPreview(x,y,design) {
   ctx.save(); ctx.translate(x*PPI,y*PPI);
-  // Mat board is uncut stock, so tint it against the white sheet. When it was
-  // drawn white on white the 6 × 6 mats disappeared and the sheet looked like
-  // a dozen small pictures floating on blank paper.
-  ctx.fillStyle='#e9e5dc'; ctx.fillRect(0,0,W,H);
+  // Paper shows an uncut mat board around the opening; non-paper pieces show
+  // the solid support border in a material tint because there is no mat.
+  const material=currentMaterialProfile();
+  ctx.fillStyle=material.previewColor||'#e9e5dc'; ctx.fillRect(0,0,W,H);
   const bx=borderPxX(), by=borderPxY();
   ctx.save(); ctx.beginPath(); ctx.rect(bx,by,W-2*bx,H-2*by); ctx.clip();
   ctx.fillStyle=makePaperGradient('rainbow'); ctx.fillRect(bx,by,W-2*bx,H-2*by); ctx.restore();
@@ -851,7 +867,7 @@ function drawPanelPreview(x,y,design) {
     const shape=safeCellShape(i,+document.getElementById('s_softness').value/100,design.polygons); if(!shape) continue;
     drawPoly(shape);ctx.fillStyle='#000000';ctx.fill();
   }
-  // Cut outline around the mat, and the visible art window inside it.
+  // Cut outline around the piece, and the art opening inside its border.
   ctx.strokeStyle='#8a8578';ctx.lineWidth=1;ctx.strokeRect(0.5,0.5,W-1,H-1);
   ctx.strokeStyle='#b8b2a4';ctx.strokeRect(bx,by,W-2*bx,H-2*by);
   ctx.restore();
@@ -883,8 +899,13 @@ function buildSvg() {
       paths+=`<path d="${d}" fill="none" stroke="#ff0000" stroke-width="0.025mm"/>`;
     }
   }
-  const reference=`${stockWIn} × ${stockHIn} in sheet; ${panelWIn} × ${panelHIn} in mats; ${artWIn} × ${artHIn} in visible openings; ${positions.length} copies`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${reference}" data-scale="100%"><title>Voronoi Web Fabricator Sheet</title><desc>Reference size ${reference}. Each mat is ${panelWIn} × ${panelHIn} in, with a 1 in border on every side around the visible opening. Four 0.125 in guide holes per mat, centers 0.25 in from panel corners. Red vector lines are cuts, stroke width 0.025 mm. Shared panel edges are included once. Artwork fills the visible opening up to the mat edge. The preview's color fills are omitted.</desc>${paths}</svg>`;
+  const material=currentMaterialProfile();
+  const pieceWord=material.hasMat?'mats':'pieces';
+  const reference=`${stockWIn} × ${stockHIn} in sheet; ${panelWIn} × ${panelHIn} in ${pieceWord}; ${artWIn} × ${artHIn} in ${material.hasMat?'visible openings':'artwork openings'}; ${positions.length} copies`;
+  const pieceDescription=material.hasMat
+    ? `Each mat is ${panelWIn} × ${panelHIn} in, with a 1 in border on every side around the visible opening. Four 0.125 in guide holes per mat, centers 0.25 in from panel corners. Red vector lines are cuts, stroke width 0.025 mm. Shared panel edges are included once. Artwork fills the visible opening up to the mat edge. The preview's color fills are omitted.`
+    : `Each unframed ${material.label} piece is ${panelWIn} × ${panelHIn} in with no mat and a ${borderIn} in solid support border on every side around the artwork opening. Four 0.125 in guide holes per piece, centers 0.25 in from panel corners. Red vector lines are cuts, stroke width 0.025 mm. Shared panel edges are included once. Artwork fills the opening up to the support border. The preview's color fills are omitted.`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${stockWIn}in" height="${stockHIn}in" viewBox="0 0 ${sheetW} ${sheetH}" data-reference-dimension="${reference}" data-scale="100%"><title>Voronoi Web Fabricator Sheet</title><desc>Reference size ${reference}. ${pieceDescription}</desc>${paths}</svg>`;
 }
 
 // ── Wiring ───────────────────────────────────────────────────────

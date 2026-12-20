@@ -107,23 +107,29 @@ const V2_CHECKS = `<script>${REPORT}
     const materialSelect = document.getElementById('s_material');
     const sheetSelect = document.getElementById('s_sheet');
     const materialValues = [...materialSelect.options].map(o => o.value);
-    materialSelect.value = 'aluminum';
-    materialSelect.dispatchEvent(new Event('change'));
-    const aluminum = {
-      sheet: sheetSelect.value,
-      sheetDims: [stockWIn, stockHIn],
-      web: webWidthMm,
-      maxCells: +document.getElementById('s_count').max,
-      count: +document.getElementById('s_count').value,
-      panels: panelLayout().length,
-      canvas: [canvas.width, canvas.height]
-    };
+    const materialProfiles = {};
+    for (const id of materialValues) {
+      materialSelect.value = id;
+      materialSelect.dispatchEvent(new Event('change'));
+      materialProfiles[id] = {
+        sheet: sheetSelect.value,
+        sheetDims: [stockWIn, stockHIn],
+        web: webWidthMm,
+        borderIn,
+        hasMat: currentMaterialProfile().hasMat,
+        artIn: [artWIn, artHIn],
+        maxCells: +document.getElementById('s_count').max,
+        count: +document.getElementById('s_count').value,
+        panels: panelLayout().length,
+        canvas: [canvas.width, canvas.height]
+      };
+    }
     materialSelect.value = 'paper';
     materialSelect.dispatchEvent(new Event('change'));
     out.materials = {
       values: materialValues,
       paperSheets: [...sheetSelect.options].map(o => o.value),
-      aluminum
+      profiles: materialProfiles
     };
   } catch (err) {
     out.fatal = String((err && err.stack) || err);
@@ -331,11 +337,26 @@ function checkV2(r) {
   check('v2: material choices and paper sheets available',
     r.materials && same(r.materials.values, ['paper', 'wood', 'acrylic', 'aluminum']) &&
     same(r.materials.paperSheets, ['30x22', '22x15']), r.materials);
-  const aluminum = r.materials && r.materials.aluminum;
+  const profiles = r.materials && r.materials.profiles;
+  const aluminum = profiles && profiles.aluminum;
+  const paper = profiles && profiles.paper;
+  const wood = profiles && profiles.wood;
+  const acrylic = profiles && profiles.acrylic;
   check('v2: material switches sheet, web width, and cell capacity', aluminum &&
     aluminum.sheet === '24x12' && same(aluminum.sheetDims, [24, 12]) &&
-    aluminum.web === 3 && aluminum.panels === 3 && aluminum.maxCells < 230 &&
+    aluminum.web === 3 && aluminum.panels === 3 &&
+    aluminum.maxCells > 230 && aluminum.maxCells < paper.maxCells &&
     aluminum.count <= aluminum.maxCells && same(aluminum.canvas, [2400, 1200]), aluminum);
+  check('v2: non-paper pieces have no mat and material-sized support borders',
+    paper && aluminum && wood && acrylic &&
+    paper.hasMat === true && paper.borderIn === 1 &&
+    aluminum.hasMat === false && acrylic.hasMat === false && wood.hasMat === false &&
+    aluminum.borderIn < acrylic.borderIn && acrylic.borderIn < wood.borderIn &&
+    wood.borderIn < paper.borderIn &&
+    same(aluminum.artIn, [5.25, 5.25]) &&
+    same(acrylic.artIn, [5, 5]) &&
+    same(wood.artIn, [4.5, 4.5]) &&
+    same(paper.artIn, [4, 4]), profiles);
 }
 
 function checkV3(r) {
