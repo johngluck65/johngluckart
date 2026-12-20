@@ -124,12 +124,27 @@ const V2_CHECKS = `<script>${REPORT}
         canvas: [canvas.width, canvas.height]
       };
     }
+    const borderEl = document.getElementById('s_border');
+    materialSelect.value = 'aluminum';
+    materialSelect.dispatchEvent(new Event('change'));
+    borderEl.checked = false;
+    borderEl.dispatchEvent(new Event('change'));
+    const borderOff = {
+      borderIn,
+      artIn: [artWIn, artHIn],
+      panels: panelLayout().length,
+      canvas: [canvas.width, canvas.height],
+      svgParses: !new DOMParser().parseFromString(buildSvg(), 'image/svg+xml').querySelector('parsererror')
+    };
+    borderEl.checked = true;
+    borderEl.dispatchEvent(new Event('change'));
     materialSelect.value = 'paper';
     materialSelect.dispatchEvent(new Event('change'));
     out.materials = {
       values: materialValues,
       paperSheets: [...sheetSelect.options].map(o => o.value),
-      profiles: materialProfiles
+      profiles: materialProfiles,
+      borderOff
     };
   } catch (err) {
     out.fatal = String((err && err.stack) || err);
@@ -344,19 +359,27 @@ function checkV2(r) {
   const acrylic = profiles && profiles.acrylic;
   check('v2: material switches sheet, web width, and cell capacity', aluminum &&
     aluminum.sheet === '24x12' && same(aluminum.sheetDims, [24, 12]) &&
-    aluminum.web === 3 && aluminum.panels === 3 &&
-    aluminum.maxCells > 230 && aluminum.maxCells < paper.maxCells &&
-    aluminum.count <= aluminum.maxCells && same(aluminum.canvas, [2400, 1200]), aluminum);
-  check('v2: non-paper pieces have no mat and material-sized support borders',
+    aluminum.web === 3 && aluminum.panels === 1 &&
+    aluminum.maxCells > 230 && aluminum.count <= aluminum.maxCells &&
+    same(aluminum.canvas, [2400, 1200]), aluminum);
+  check('v2: non-paper pieces use the whole sheet with material-sized support borders',
     paper && aluminum && wood && acrylic &&
-    paper.hasMat === true && paper.borderIn === 1 &&
+    paper.hasMat === true && paper.borderIn === 1 && same(paper.artIn, [4, 4]) &&
+    paper.panels === 12 &&
     aluminum.hasMat === false && acrylic.hasMat === false && wood.hasMat === false &&
+    aluminum.panels === 1 && acrylic.panels === 1 && wood.panels === 1 &&
     aluminum.borderIn < acrylic.borderIn && acrylic.borderIn < wood.borderIn &&
     wood.borderIn < paper.borderIn &&
-    same(aluminum.artIn, [5.25, 5.25]) &&
-    same(acrylic.artIn, [5, 5]) &&
-    same(wood.artIn, [4.5, 4.5]) &&
-    same(paper.artIn, [4, 4]), profiles);
+    same(aluminum.artIn, [23.25, 11.25]) &&
+    same(acrylic.artIn, [23, 35]) &&
+    same(wood.artIn, [22.5, 10.5]) &&
+    same(aluminum.canvas, [2400, 1200]) &&
+    same(acrylic.canvas, [2400, 3600]) &&
+    same(wood.canvas, [2400, 1200]), profiles);
+  const borderOff = r.materials && r.materials.borderOff;
+  check('v2: non-paper support border can be turned off',
+    borderOff && borderOff.borderIn === 0 && same(borderOff.artIn, [24, 12]) &&
+    borderOff.panels === 1 && borderOff.svgParses === true, borderOff);
 }
 
 function checkV3(r) {
