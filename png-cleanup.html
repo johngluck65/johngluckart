@@ -440,7 +440,12 @@
 
       for (let i = 0, p = 0; i < count; i++, p += 4) {
         const alpha = input[p + 3];
-        if (preserveAlpha && alpha < 8) continue;
+        if (alpha < 8) {
+          if (preserveAlpha) continue;
+          active[i] = 1;
+          mask[i] = 0;
+          continue;
+        }
         active[i] = 1;
         const luminance = 0.2126 * input[p] + 0.7152 * input[p + 1] + 0.0722 * input[p + 2];
         mask[i] = luminance <= threshold ? 1 : 0;
