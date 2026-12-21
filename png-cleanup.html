@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Clean up black-and-white artwork in your browser. Images stay on your device.">
+  <title>PNG Cleanup Tool | John Gluck</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root {
+      color-scheme: light;
+      --ink: #242424;
+      --muted: #737373;
+      --line: #e4e1da;
+      --paper: #f7f6f2;
+      --card: #fff;
+      --accent: #292929;
+    }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    header {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 30px 24px 20px;
+    }
+    .back {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: .9rem;
+    }
+    .back:hover { color: var(--ink); }
+    h1 {
+      margin: 20px 0 4px;
+      font-size: clamp(2rem, 5vw, 3rem);
+      letter-spacing: -.06em;
+      line-height: 1.1;
+      font-weight: 650;
+    }
+    header p { margin: 10px 0 0; color: var(--muted); }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 12px 24px 60px;
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: 285px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .panel, .preview-card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .panel { padding: 20px; }
+    .panel h2, .preview-heading h2 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 650;
+    }
+    .upload {
+      display: block;
+      margin: 14px 0 8px;
+      padding: 13px 14px;
+      border: 1px dashed #b9b5ab;
+      border-radius: 8px;
+      text-align: center;
+      cursor: pointer;
+      font-size: .92rem;
+      font-weight: 600;
+      background: #faf9f6;
+    }
+    .upload:hover { border-color: #555; background: #f4f2ec; }
+    .upload input { display: none; }
+    .hint { color: var(--muted); font-size: .78rem; margin: 0; }
+    .control {
+      margin-top: 21px;
+      padding-top: 17px;
+      border-top: 1px solid #efede8;
+    }
+    .control-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+      font-size: .88rem;
+      font-weight: 600;
+    }
+    output { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 500; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .range-ends {
+      display: flex;
+      justify-content: space-between;
+      color: #999;
+      font-size: .72rem;
+      margin-top: -3px;
+    }
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-top: 18px;
+      font-size: .86rem;
+    }
+    .check input { accent-color: var(--accent); }
+    .actions { display: grid; gap: 9px; margin-top: 23px; }
+    button {
+      border: 1px solid var(--accent);
+      border-radius: 7px;
+      padding: 11px 14px;
+      background: var(--accent);
+      color: white;
+      font: inherit;
+      font-size: .9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: #444; }
+    button:disabled { opacity: .38; cursor: not-allowed; }
+    button.secondary { background: white; color: var(--ink); border-color: var(--line); }
+    button.secondary:hover:not(:disabled) { background: #f5f4f0; }
+    .privacy {
+      margin: 17px 0 0;
+      color: var(--muted);
+      font-size: .76rem;
+      line-height: 1.45;
+    }
+    .preview-area { min-width: 0; }
+    .preview-heading {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 16px;
+      margin: 0 2px 11px;
+    }
+    #status { color: var(--muted); font-size: .8rem; text-align: right; }
+    .previews {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .preview-card { min-width: 0; overflow: hidden; }
+    .preview-card h3 {
+      margin: 0;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: .84rem;
+      font-weight: 650;
+    }
+    .canvas-wrap {
+      min-height: 330px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background-color: #f1f0ec;
+      background-image: linear-gradient(45deg, #e8e7e2 25%, transparent 25%),
+        linear-gradient(-45deg, #e8e7e2 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #e8e7e2 75%),
+        linear-gradient(-45deg, transparent 75%, #e8e7e2 75%);
+      background-size: 18px 18px;
+      background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+    }
+    canvas {
+      display: none;
+      max-width: 100%;
+      max-height: 68vh;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      box-shadow: 0 1px 5px rgba(0,0,0,.12);
+      background: white;
+    }
+    .empty {
+      color: #85837d;
+      text-align: center;
+      font-size: .85rem;
+      padding: 30px 16px;
+    }
+    .dimensions {
+      padding: 9px 14px;
+      color: var(--muted);
+      font-size: .73rem;
+      border-top: 1px solid var(--line);
+      font-variant-numeric: tabular-nums;
+    }
+    footer {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px 30px;
+      color: #999;
+      font-size: .78rem;
+    }
+    @media (max-width: 850px) {
+      .workspace { grid-template-columns: 1fr; }
+      .panel { order: 0; }
+      .preview-area { order: 1; }
+      .controls-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+      .control { margin-top: 14px; }
+      .actions { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 560px) {
+      header { padding: 22px 16px 15px; }
+      main { padding: 8px 16px 40px; }
+      .previews { grid-template-columns: 1fr; }
+      .canvas-wrap { min-height: 230px; }
+      .controls-grid { grid-template-columns: 1fr; }
+      .preview-heading { align-items: flex-start; flex-direction: column; gap: 3px; }
+      #status { text-align: left; }
+      footer { padding: 0 16px 24px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="back" href="index.html">← johngluck.art</a>
+    <h1>PNG Cleanup Tool</h1>
+    <p>Clean specks and rough edges, then adjust the weight of your black shapes.</p>
+  </header>
+
+  <main>
+    <div class="workspace">
+      <aside class="panel">
+        <h2>Image and controls</h2>
+        <label class="upload">
+          Choose an image
+          <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp">
+        </label>
+        <p class="hint">PNG, JPEG, or WebP. Processing stays in this browser.</p>
+
+        <div class="controls-grid">
+          <div class="control">
+            <div class="control-head"><label for="threshold">Black threshold</label><output id="thresholdValue">160</output></div>
+            <input id="threshold" type="range" min="0" max="255" value="160">
+            <div class="range-ends"><span>Only darkest</span><span>Include gray</span></div>
+          </div>
+
+          <div class="control">
+            <div class="control-head"><label for="specks">Remove specks up to</label><output id="specksValue">8 px</output></div>
+            <input id="specks" type="range" min="0" max="500" value="8">
+            <div class="range-ends"><span>Off</span><span>500 pixels</span></div>
+          </div>
+
+          <div class="control">
+            <div class="control-head"><label for="smooth">Edge smoothing</label><output id="smoothValue">1</output></div>
+            <input id="smooth" type="range" min="0" max="3" value="1">
+            <div class="range-ends"><span>Off</span><span>Stronger</span></div>
+          </div>
+
+          <div class="control">
+            <div class="control-head"><label for="weight">Line weight</label><output id="weightValue">0</output></div>
+            <input id="weight" type="range" min="-3" max="3" value="0">
+            <div class="range-ends"><span>Thinner</span><span>Thicker</span></div>
+          </div>
+        </div>
+
+        <label class="check"><input id="preserveAlpha" type="checkbox" checked> Preserve transparent areas</label>
+        <div class="actions">
+          <button id="download" disabled>Save cleaned PNG</button>
+          <button id="reset" class="secondary" disabled>Reset controls</button>
+        </div>
+        <p class="privacy">Your image is never uploaded. The original file is not changed. The output is a black-and-white PNG at the original pixel dimensions.</p>
+      </aside>
+
+      <section class="preview-area" aria-label="Image previews">
+        <div class="preview-heading">
+          <h2>Before and after</h2>
+          <div id="status" role="status" aria-live="polite">Choose an image to begin.</div>
+        </div>
+        <div class="previews">
+          <article class="preview-card">
+            <h3>Original</h3>
+            <div class="canvas-wrap">
+              <canvas id="original"></canvas>
+              <div class="empty" id="originalEmpty">Your original image will appear here.</div>
+            </div>
+            <div class="dimensions" id="originalDimensions">No image loaded</div>
+          </article>
+          <article class="preview-card">
+            <h3>Cleaned</h3>
+            <div class="canvas-wrap">
+              <canvas id="cleaned"></canvas>
+              <div class="empty" id="cleanedEmpty">The cleaned result will appear here.</div>
+            </div>
+            <div class="dimensions" id="cleanedDimensions">Waiting for an image</div>
+          </article>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer>© 2026 John Gluck</footer>
+
+  <script>
+    'use strict';
+
+    const $ = id => document.getElementById(id);
+    const originalCanvas = $('original');
+    const cleanedCanvas = $('cleaned');
+    const originalCtx = originalCanvas.getContext('2d', { willReadFrequently: true });
+    const cleanedCtx = cleanedCanvas.getContext('2d', { willReadFrequently: true });
+
+    let sourcePixels = null;
+    let sourceName = 'image';
+    let renderTimer = null;
+    let renderVersion = 0;
+
+    const controls = ['threshold', 'specks', 'smooth', 'weight', 'preserveAlpha'];
+
+    function updateReadouts() {
+      $('thresholdValue').textContent = $('threshold').value;
+      $('specksValue').textContent = $('specks').value + ' px';
+      $('smoothValue').textContent = $('smooth').value;
+      const weight = Number($('weight').value);
+      $('weightValue').textContent = weight > 0 ? '+' + weight + ' px' : weight + ' px';
+    }
+
+    function setStatus(message) { $('status').textContent = message; }
+
+    function showCanvases() {
+      originalCanvas.style.display = 'block';
+      cleanedCanvas.style.display = 'block';
+      $('originalEmpty').style.display = 'none';
+      $('cleanedEmpty').style.display = 'none';
+      $('download').disabled = false;
+      $('reset').disabled = false;
+    }
+
+    function scheduleRender() {
+      updateReadouts();
+      if (!sourcePixels) return;
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(render, 90);
+    }
+
+    function removeSmallComponents(mask, width, height, maxArea, active) {
+      if (maxArea <= 0) return;
+      const length = width * height;
+      const visited = new Uint8Array(length);
+      const queue = new Int32Array(length);
+      const neighbours = [-1, 1, -width - 1, -width, -width + 1, width - 1, width, width + 1];
+
+      for (let start = 0; start < length; start++) {
+        if (!mask[start] || visited[start]) continue;
+        let head = 0, tail = 0;
+        queue[tail++] = start;
+        visited[start] = 1;
+
+        while (head < tail) {
+          const index = queue[head++];
+          const x = index % width;
+          for (let n = 0; n < neighbours.length; n++) {
+            const next = index + neighbours[n];
+            if (next < 0 || next >= length || visited[next] || !mask[next]) continue;
+            const nx = next % width;
+            if (Math.abs(nx - x) > 1 || !active[next]) continue;
+            visited[next] = 1;
+            queue[tail++] = next;
+          }
+        }
+
+        if (tail <= maxArea) {
+          for (let i = 0; i < tail; i++) mask[queue[i]] = 0;
+        }
+      }
+    }
+
+    function smoothMask(mask, width, height, passes, active) {
+      for (let pass = 0; pass < passes; pass++) {
+        const next = new Uint8Array(mask.length);
+        for (let y = 0; y < height; y++) {
+          const row = y * width;
+          for (let x = 0; x < width; x++) {
+            const i = row + x;
+            if (!active[i]) continue;
+            let black = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+              const yy = y + dy;
+              if (yy < 0 || yy >= height) continue;
+              for (let dx = -1; dx <= 1; dx++) {
+                const xx = x + dx;
+                if (xx < 0 || xx >= width) continue;
+                const j = yy * width + xx;
+                if (active[j] && mask[j]) black++;
+              }
+            }
+            next[i] = black >= 5 ? 1 : 0;
+          }
+        }
+        mask = next;
+      }
+      return mask;
+    }
+
+    function changeWeight(mask, width, height, amount, active) {
+      const steps = Math.abs(amount);
+      const dilate = amount > 0;
+      for (let pass = 0; pass < steps; pass++) {
+        const next = new Uint8Array(mask.length);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const i = y * width + x;
+            if (!active[i]) continue;
+            let black = dilate ? 0 : 9;
+            for (let dy = -1; dy <= 1; dy++) {
+              const yy = y + dy;
+              for (let dx = -1; dx <= 1; dx++) {
+                const xx = x + dx;
+                const inside = xx >= 0 && xx < width && yy >= 0 && yy < height;
+                const isBlack = inside && active[yy * width + xx] && mask[yy * width + xx] === 1;
+                if (dilate) {
+                  if (isBlack) black++;
+                } else if (!isBlack) {
+                  black--;
+                }
+              }
+            }
+            next[i] = dilate ? (black > 0 ? 1 : 0) : (black === 9 ? 1 : 0);
+          }
+        }
+        mask = next;
+      }
+      return mask;
+    }
+
+    function processImage(imageData, width, height) {
+      const input = imageData.data;
+      const count = width * height;
+      const threshold = Number($('threshold').value);
+      const preserveAlpha = $('preserveAlpha').checked;
+      const mask = new Uint8Array(count);
+      const active = new Uint8Array(count);
+
+      for (let i = 0, p = 0; i < count; i++, p += 4) {
+        const alpha = input[p + 3];
+        if (preserveAlpha && alpha < 8) continue;
+        active[i] = 1;
+        const luminance = 0.2126 * input[p] + 0.7152 * input[p + 1] + 0.0722 * input[p + 2];
+        mask[i] = luminance <= threshold ? 1 : 0;
+      }
+
+      removeSmallComponents(mask, width, height, Number($('specks').value), active);
+      let result = smoothMask(mask, width, height, Number($('smooth').value), active);
+      result = changeWeight(result, width, height, Number($('weight').value), active);
+
+      const output = new ImageData(width, height);
+      const out = output.data;
+      for (let i = 0, p = 0; i < count; i++, p += 4) {
+        if (!active[i]) {
+          out[p] = out[p + 1] = out[p + 2] = 255;
+          out[p + 3] = preserveAlpha ? input[p + 3] : 255;
+        } else {
+          const value = result[i] ? 0 : 255;
+          out[p] = out[p + 1] = out[p + 2] = value;
+          out[p + 3] = preserveAlpha ? input[p + 3] : 255;
+        }
+      }
+      return output;
+    }
+
+    function render() {
+      if (!sourcePixels) return;
+      const version = ++renderVersion;
+      setStatus('Cleaning image…');
+      $('download').disabled = true;
+      // Yield once so the status update paints before processing starts.
+      setTimeout(() => {
+        if (version !== renderVersion) return;
+        try {
+          const result = processImage(sourcePixels, originalCanvas.width, originalCanvas.height);
+          cleanedCtx.putImageData(result, 0, 0);
+          $('cleanedDimensions').textContent = originalCanvas.width + ' × ' + originalCanvas.height + ' pixels';
+          $('download').disabled = false;
+          setStatus('Ready. Adjust the controls to refine the result.');
+        } catch (error) {
+          console.error(error);
+          setStatus('Could not process this image. Try a smaller file.');
+          $('download').disabled = true;
+        }
+      }, 0);
+    }
+
+    async function loadFile(file) {
+      if (!file) return;
+      if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+        setStatus('Please choose a PNG, JPEG, or WebP image.');
+        return;
+      }
+      setStatus('Loading image…');
+      try {
+        let bitmap;
+        if ('createImageBitmap' in window) {
+          bitmap = await createImageBitmap(file);
+        } else {
+          bitmap = await new Promise((resolve, reject) => {
+            const image = new Image();
+            const url = URL.createObjectURL(file);
+            image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+            image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image could not be decoded')); };
+            image.src = url;
+          });
+        }
+        const width = bitmap.width, height = bitmap.height;
+        if (!width || !height || width * height > 16000000) {
+          if (bitmap.close) bitmap.close();
+          setStatus('This image is too large to process safely. Please use an image under 16 megapixels.');
+          return;
+        }
+        originalCanvas.width = cleanedCanvas.width = width;
+        originalCanvas.height = cleanedCanvas.height = height;
+        originalCtx.clearRect(0, 0, width, height);
+        originalCtx.drawImage(bitmap, 0, 0);
+        if (bitmap.close) bitmap.close();
+        sourcePixels = originalCtx.getImageData(0, 0, width, height);
+        sourceName = file.name.replace(/\.[^.]+$/, '') || 'image';
+        showCanvases();
+        $('originalDimensions').textContent = width + ' × ' + height + ' pixels · ' + file.name;
+        $('cleanedDimensions').textContent = width + ' × ' + height + ' pixels';
+        render();
+      } catch (error) {
+        console.error(error);
+        setStatus('Could not open that image. Try another file.');
+      }
+    }
+
+    $('fileInput').addEventListener('change', event => loadFile(event.target.files[0]));
+    controls.forEach(id => $(id).addEventListener('input', scheduleRender));
+    $('reset').addEventListener('click', () => {
+      $('threshold').value = 160;
+      $('specks').value = 8;
+      $('smooth').value = 1;
+      $('weight').value = 0;
+      $('preserveAlpha').checked = true;
+      scheduleRender();
+    });
+    $('download').addEventListener('click', () => {
+      if (!sourcePixels) return;
+      cleanedCanvas.toBlob(blob => {
+        if (!blob) { setStatus('PNG export failed.'); return; }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = sourceName + '-cleaned.png';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }, 'image/png');
+    });
+
+    const dropTarget = document.querySelector('.preview-area');
+    ['dragenter', 'dragover'].forEach(type => dropTarget.addEventListener(type, event => {
+      event.preventDefault();
+      dropTarget.style.outline = '2px dashed #777';
+      dropTarget.style.outlineOffset = '6px';
+    }));
+    ['dragleave', 'drop'].forEach(type => dropTarget.addEventListener(type, event => {
+      event.preventDefault();
+      dropTarget.style.outline = '';
+      dropTarget.style.outlineOffset = '';
+    }));
+    dropTarget.addEventListener('drop', event => loadFile(event.dataTransfer.files[0]));
+
+    updateReadouts();
+  </script>
+</body>
+</html>
