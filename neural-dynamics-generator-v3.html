@@ -1613,8 +1613,9 @@ function polygonPairDistance(a,b,limit=Infinity) {
   const ba=polygonBounds(a),bb=polygonBounds(b);
   const dx=Math.max(0,ba.minX-bb.maxX,bb.minX-ba.maxX);
   const dy=Math.max(0,ba.minY-bb.maxY,bb.minY-ba.maxY);
-  let best=Math.hypot(dx,dy);
-  if(best>=limit) return best;
+  const bboxDistance=Math.hypot(dx,dy);
+  if(bboxDistance>=limit) return bboxDistance;
+  let best=Infinity;
   for(let i=0;i<a.length;i++) {
     const a1=a[i],a2=a[(i+1)%a.length];
     for(let j=0;j<b.length;j++) {
