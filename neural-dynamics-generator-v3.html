@@ -1665,6 +1665,14 @@ function analyzePlotterGeometry(design) {
   // current best distance prune most pairs even for dense layouts.
   const order=shapes.map((shape,i)=>({i,b:bounds[i]})).sort((a,b)=>a.b.minX-b.b.minX);
   let minWeb=Infinity,closestPair=null,pairsChecked=0;
+  // Seed the branch-and-bound search with one exact pair distance. Without
+  // this, the initial Infinity bound would force an expensive all-pairs pass.
+  if(order.length>1) {
+    const first=order[0].i,second=order[1].i;
+    minWeb=polygonPairDistance(shapes[first],shapes[second]);
+    closestPair=[first,second];
+    pairsChecked=1;
+  }
   for(let oi=0;oi<order.length;oi++) {
     const left=order[oi];
     for(let oj=oi+1;oj<order.length;oj++) {
