@@ -1619,8 +1619,6 @@ function polygonPairDistance(a,b,limit=Infinity) {
     const a1=a[i],a2=a[(i+1)%a.length];
     for(let j=0;j<b.length;j++) {
       const b1=b[j],b2=b[(j+1)%b.length];
-      const ex=Math.max(0,Math.min(Math.max(a1[0],a2[0]),Math.max(b1[0],b2[0]))-
-                          Math.max(Math.min(a1[0],a2[0]),Math.min(b1[0],b2[0])));
       // Cheap segment bounding-box lower bound before exact distance.
       const gapX=Math.max(0,Math.min(a1[0],a2[0])-Math.max(b1[0],b2[0]),
                             Math.min(b1[0],b2[0])-Math.max(a1[0],a2[0]));
@@ -1742,11 +1740,20 @@ document.getElementById('btn_download_plotter_svg').onclick=()=>{
   const design=designs[0]; if(!design) return;
   try {
     const {pen,spacing}=currentPlotterSvgSettings();
+    const geometry=analyzePlotterGeometry(design);
+    const geometryWarnings=[];
+    if(geometry.minimumFeatureMm<pen)
+      geometryWarnings.push('the pen is wider than the narrowest web feature');
+    if(geometry.openingMm<pen)
+      geometryWarnings.push('some openings are narrower than the pen');
+    document.getElementById('plotter_geometry_status').textContent=
+      `Geometry: narrowest web ${geometry.webMm.toFixed(2)} mm · panel-edge border ${geometry.borderMm.toFixed(2)} mm · narrowest opening ${geometry.openingMm.toFixed(2)} mm.${geometryWarnings.length?' WARNING: '+geometryWarnings.join('; ')+'.':' Pen-width check passed.'}`;
     const w=panelWIn*PPI,h=panelHIn*PPI;
     const step=spacing/25.4*PPI;
     const stroke=pen/25.4*PPI;
     let d='',lines=0;
-    for(let y=stroke/2;y<h;y+=step) {
+    // Keep the full stroke inside the panel at its top and bottom edges.
+    for(let y=stroke/2;y<=h-stroke/2+1e-6;y+=step) {
       for(const [x1,x2] of scanlineWebSegments(design,y)) {
         d+=`M${x1.toFixed(3)} ${y.toFixed(3)}H${x2.toFixed(3)}`;
         lines++;
