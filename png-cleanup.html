@@ -307,10 +307,11 @@
     let renderTimer = null;
     let renderVersion = 0;
 
-    const controls = ['specks', 'holes', 'preserveAlpha'];
+    const controls = ['specks', 'smooth', 'holes', 'preserveAlpha'];
 
     function updateReadouts() {
       $('specksValue').textContent = $('specks').value + ' px';
+      $('smoothValue').textContent = $('smooth').value;
       $('holesValue').textContent = $('holes').value + ' px';
     }
 
@@ -409,32 +410,38 @@
 
     // A light 3x3 Gaussian pass creates antialiased, less stair-stepped
     // boundaries. It returns grayscale edge coverage rather than re-binarizing.
-    function smoothMask(mask, width, height, active) {
-      const output = new Uint8Array(mask.length);
+    // A light Gaussian pass creates antialiased, less stair-stepped boundaries.
+    // Repeated passes increase the amount of edge softening.
+    function smoothMask(mask, width, height, passes, active) {
+      let coverage = new Uint8Array(mask.length);
+      for (let i = 0; i < mask.length; i++) coverage[i] = mask[i] ? 0 : 255;
       const kernel = [1, 2, 1];
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const i = y * width + x;
-          if (!active[i]) continue;
-          let weightedBlack = 0;
-          let totalWeight = 0;
-          for (let dy = -1; dy <= 1; dy++) {
-            const yy = y + dy;
-            if (yy < 0 || yy >= height) continue;
-            for (let dx = -1; dx <= 1; dx++) {
-              const xx = x + dx;
-              if (xx < 0 || xx >= width) continue;
-              const j = yy * width + xx;
-              if (!active[j]) continue;
-              const weight = kernel[dx + 1] * kernel[dy + 1];
-              totalWeight += weight;
-              if (mask[j]) weightedBlack += weight;
+      for (let pass = 0; pass < passes; pass++) {
+        const next = new Uint8Array(coverage.length);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const i = y * width + x;
+            if (!active[i]) continue;
+            let weighted = 0, totalWeight = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+              const yy = y + dy;
+              if (yy < 0 || yy >= height) continue;
+              for (let dx = -1; dx <= 1; dx++) {
+                const xx = x + dx;
+                if (xx < 0 || xx >= width) continue;
+                const j = yy * width + xx;
+                if (!active[j]) continue;
+                const weight = kernel[dx + 1] * kernel[dy + 1];
+                totalWeight += weight;
+                weighted += coverage[j] * weight;
+              }
             }
+            next[i] = totalWeight ? Math.round(weighted / totalWeight) : 255;
           }
-          output[i] = totalWeight ? 255 - Math.round(255 * weightedBlack / totalWeight) : 255;
         }
+        coverage = next;
       }
-      return output;
+      return coverage;
     }
 
     function processImage(imageData, width, height) {
@@ -455,7 +462,7 @@
 
       removeSmallComponents(mask, width, height, Number($('specks').value), active);
       fillSmallHoles(mask, width, height, Number($('holes').value), active);
-      const coverage = smoothMask(mask, width, height, active);
+      const coverage = smoothMask(mask, width, height, Number($('smooth').value), active);
 
       const output = new ImageData(width, height);
       const out = output.data;
