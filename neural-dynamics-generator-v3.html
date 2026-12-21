@@ -228,7 +228,21 @@
   <div class="btn-row">
     <button id="btn_download_image" type="button">⬇ Download image (PNG)</button>
   </div>
-  <p class="note">Saves the artwork exactly as it appears in the full-screen preview.</p>
+  <div class="btn-row" style="margin-top:8px">
+    <button id="btn_download_filled_svg" type="button">Download filled SVG</button>
+    <button id="btn_download_plotter_svg" type="button">Download plotter SVG</button>
+  </div>
+  <div class="ctrl" style="margin-top:10px">
+    <label for="plotter_pen_mm">Plotter pen width</label>
+    <input id="plotter_pen_mm" type="number" min="0.05" max="2" step="0.05" value="0.20" style="width:76px">
+    <span class="note">mm</span>
+  </div>
+  <div class="ctrl">
+    <label for="plotter_spacing_mm">Fill spacing</label>
+    <input id="plotter_spacing_mm" type="number" min="0.05" max="2" step="0.05" value="0.18" style="width:76px">
+    <span class="note">mm between plotted lines</span>
+  </div>
+  <p class="note">Filled SVG preserves the black web as vector shapes. Plotter SVG converts the black web into horizontal pen strokes. The paper dimensions are taken from the generator's current panel size.</p>
 
 </div>
 
@@ -1523,6 +1537,91 @@ document.getElementById('btn_download_image').onclick=()=>{
   canvas.toBlob(blob=>{
     if(blob) Fab.downloadBlob(blob,'voronoi-image-web.png');
   },'image/png');
+};
+
+// Export the actual generated polygon geometry, not a trace of the preview PNG.
+// The filled path uses even-odd fill: the panel is black and every generated
+// cutout is a transparent hole.
+function plotterGeometryPath(design) {
+  const panelW=panelWIn*PPI, panelH=panelHIn*PPI;
+  const ox=artXIn*PPI, oy=artYIn*PPI;
+  let d=`M0 0H${panelW.toFixed(4)}V${panelH.toFixed(4)}H0Z`;
+  for(const shape of design.cutouts) {
+    if(!shape||shape.length<3) continue;
+    d+='M'+(shape[0][0]+ox).toFixed(4)+' '+(shape[0][1]+oy).toFixed(4);
+    for(let i=1;i<shape.length;i++)
+      d+='L'+(shape[i][0]+ox).toFixed(4)+' '+(shape[i][1]+oy).toFixed(4);
+    d+='Z';
+  }
+  return d;
+}
+function currentPlotterSvgSettings() {
+  const pen=Number(document.getElementById('plotter_pen_mm').value);
+  const spacing=Number(document.getElementById('plotter_spacing_mm').value);
+  if(!Number.isFinite(pen)||pen<0.05||pen>2) throw new Error('Pen width must be between 0.05 and 2 mm.');
+  if(!Number.isFinite(spacing)||spacing<0.05||spacing>2) throw new Error('Fill spacing must be between 0.05 and 2 mm.');
+  if(spacing>pen) throw new Error('Fill spacing should not exceed pen width, or gaps may remain between strokes.');
+  return {pen,spacing};
+}
+function svgDocument(inner,widthMm,heightMm) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm.toFixed(3)}mm" height="${heightMm.toFixed(3)}mm" viewBox="0 0 ${(panelWIn*PPI).toFixed(4)} ${(panelHIn*PPI).toFixed(4)}">
+${inner}
+</svg>`;
+}
+document.getElementById('btn_download_filled_svg').onclick=()=>{
+  const design=designs[0]; if(!design) return;
+  const w=panelWIn*PPI,h=panelHIn*PPI;
+  const path=plotterGeometryPath(design);
+  const svg=svgDocument(`<path d="${path}" fill="#000" fill-rule="evenodd" clip-rule="evenodd"/>`,panelWIn*25.4,panelHIn*25.4);
+  Fab.downloadTextFile(svg,'voronoi-image-web-filled.svg','image/svg+xml');
+};
+function scanlineWebSegments(design,y) {
+  const ox=artXIn*PPI,oy=artYIn*PPI;
+  const crossings=[];
+  for(const shape of design.cutouts) {
+    if(!shape||shape.length<3) continue;
+    for(let i=0,j=shape.length-1;i<shape.length;j=i++) {
+      const a=shape[j],b=shape[i];
+      const ay=a[1]+oy,by=b[1]+oy;
+      if((ay<=y&&by>y)||(by<=y&&ay>y)) {
+        const x=a[0]+ox+(y-ay)*(b[0]-a[0])/(by-ay);
+        crossings.push(x);
+      }
+    }
+  }
+  crossings.sort((a,b)=>a-b);
+  const segments=[];let x=0;
+  for(let i=0;i+1<crossings.length;i+=2) {
+    const left=Math.max(0,Math.min(panelWIn*PPI,crossings[i]));
+    const right=Math.max(0,Math.min(panelWIn*PPI,crossings[i+1]));
+    if(left>x) segments.push([x,left]);
+    x=Math.max(x,right);
+  }
+  if(x<panelWIn*PPI) segments.push([x,panelWIn*PPI]);
+  return segments.filter(([a,b])=>b-a>0.01);
+}
+document.getElementById('btn_download_plotter_svg').onclick=()=>{
+  const design=designs[0]; if(!design) return;
+  try {
+    const {pen,spacing}=currentPlotterSvgSettings();
+    const w=panelWIn*PPI,h=panelHIn*PPI;
+    const step=spacing/25.4*PPI;
+    const stroke=pen/25.4*PPI;
+    let d='',lines=0;
+    for(let y=stroke/2;y<h;y+=step) {
+      for(const [x1,x2] of scanlineWebSegments(design,y)) {
+        d+=`M${x1.toFixed(3)} ${y.toFixed(3)}H${x2.toFixed(3)}`;
+        lines++;
+      }
+    }
+    const inner=`<path d="${d}" fill="none" stroke="#000" stroke-width="${stroke.toFixed(4)}" stroke-linecap="butt"/>`;
+    const svg=svgDocument(inner,panelWIn*25.4,panelHIn*25.4);
+    Fab.downloadTextFile(svg,'voronoi-image-web-plotter.svg','image/svg+xml');
+    document.getElementById('anim_status').textContent=`Plotter SVG: ${lines.toLocaleString()} pen strokes · ${(panelWIn*25.4).toFixed(1)} × ${(panelHIn*25.4).toFixed(1)} mm · ${pen.toFixed(2)} mm pen · ${spacing.toFixed(2)} mm spacing.`;
+  } catch(error) {
+    document.getElementById('anim_status').textContent=error.message;
+  }
 };
 ['s_count'].forEach(id=>{
   const el=document.getElementById(id), key=id.split('_')[1];
