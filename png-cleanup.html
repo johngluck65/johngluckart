@@ -237,12 +237,6 @@
 
         <div class="controls-grid">
           <div class="control">
-            <div class="control-head"><label for="threshold">Black threshold</label><output id="thresholdValue">160</output></div>
-            <input id="threshold" type="range" min="0" max="255" value="160">
-            <div class="range-ends"><span>Only darkest</span><span>Include gray</span></div>
-          </div>
-
-          <div class="control">
             <div class="control-head"><label for="specks">Remove specks up to</label><output id="specksValue">8 px</output></div>
             <input id="specks" type="range" min="0" max="500" value="8">
             <div class="range-ends"><span>Off</span><span>500 pixels</span></div>
@@ -255,14 +249,15 @@
           </div>
 
           <div class="control">
-            <div class="control-head"><label for="weight">Line weight</label><output id="weightValue">0</output></div>
-            <input id="weight" type="range" min="-3" max="3" value="0">
-            <div class="range-ends"><span>Thinner</span><span>Thicker</span></div>
+            <div class="control-head"><label for="holes">Fill white holes up to</label><output id="holesValue">100 px</output></div>
+            <input id="holes" type="range" min="0" max="2000" value="100">
+            <div class="range-ends"><span>Off</span><span>2,000 pixels</span></div>
           </div>
         </div>
 
         <label class="check"><input id="preserveAlpha" type="checkbox" checked> Preserve transparent areas</label>
         <div class="actions">
+          <button id="preview" class="secondary" disabled>Preview cleaned PNG</button>
           <button id="download" disabled>Save cleaned PNG</button>
           <button id="reset" class="secondary" disabled>Reset controls</button>
         </div>
@@ -312,14 +307,11 @@
     let renderTimer = null;
     let renderVersion = 0;
 
-    const controls = ['threshold', 'specks', 'smooth', 'weight', 'preserveAlpha'];
+    const controls = ['specks', 'holes', 'preserveAlpha'];
 
     function updateReadouts() {
-      $('thresholdValue').textContent = $('threshold').value;
       $('specksValue').textContent = $('specks').value + ' px';
-      $('smoothValue').textContent = $('smooth').value;
-      const weight = Number($('weight').value);
-      $('weightValue').textContent = weight > 0 ? '+' + weight + ' px' : weight + ' px';
+      $('holesValue').textContent = $('holes').value + ' px';
     }
 
     function setStatus(message) { $('status').textContent = message; }
@@ -330,6 +322,7 @@
       $('originalEmpty').style.display = 'none';
       $('cleanedEmpty').style.display = 'none';
       $('download').disabled = false;
+      $('preview').disabled = false;
       $('reset').disabled = false;
     }
 
@@ -372,88 +365,97 @@
       }
     }
 
-    function smoothMask(mask, width, height, passes, active) {
-      for (let pass = 0; pass < passes; pass++) {
-        const next = new Uint8Array(mask.length);
-        for (let y = 0; y < height; y++) {
-          const row = y * width;
-          for (let x = 0; x < width; x++) {
-            const i = row + x;
-            if (!active[i]) continue;
-            let black = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-              const yy = y + dy;
-              if (yy < 0 || yy >= height) continue;
-              for (let dx = -1; dx <= 1; dx++) {
-                const xx = x + dx;
-                if (xx < 0 || xx >= width) continue;
-                const j = yy * width + xx;
-                if (active[j] && mask[j]) black++;
-              }
-            }
-            next[i] = black >= 5 ? 1 : 0;
+    // Fill small enclosed white regions (pinholes) without touching white areas
+    // that connect to the image edge or transparent pixels.
+    function fillSmallHoles(mask, width, height, maxArea, active) {
+      if (maxArea <= 0) return;
+      const length = width * height;
+      const visited = new Uint8Array(length);
+      const queue = new Int32Array(length);
+
+      for (let start = 0; start < length; start++) {
+        if (!active[start] || mask[start] || visited[start]) continue;
+        let head = 0, tail = 0, touchesOutside = false;
+        queue[tail++] = start;
+        visited[start] = 1;
+
+        while (head < tail) {
+          const index = queue[head++];
+          const x = index % width;
+          const y = Math.floor(index / width);
+          if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+            touchesOutside = true;
+          }
+          const neighbours = [
+            x > 0 ? index - 1 : -1,
+            x < width - 1 ? index + 1 : -1,
+            y > 0 ? index - width : -1,
+            y < height - 1 ? index + width : -1
+          ];
+          for (const next of neighbours) {
+            if (next < 0) continue;
+            if (!active[next]) { touchesOutside = true; continue; }
+            if (mask[next] || visited[next]) continue;
+            visited[next] = 1;
+            queue[tail++] = next;
           }
         }
-        mask = next;
+
+        if (!touchesOutside && tail <= maxArea) {
+          for (let i = 0; i < tail; i++) mask[queue[i]] = 1;
+        }
       }
-      return mask;
     }
 
-    function changeWeight(mask, width, height, amount, active) {
-      const steps = Math.abs(amount);
-      const dilate = amount > 0;
-      for (let pass = 0; pass < steps; pass++) {
-        const next = new Uint8Array(mask.length);
-        for (let y = 0; y < height; y++) {
-          for (let x = 0; x < width; x++) {
-            const i = y * width + x;
-            if (!active[i]) continue;
-            let black = dilate ? 0 : 9;
-            for (let dy = -1; dy <= 1; dy++) {
-              const yy = y + dy;
-              for (let dx = -1; dx <= 1; dx++) {
-                const xx = x + dx;
-                const inside = xx >= 0 && xx < width && yy >= 0 && yy < height;
-                const isBlack = inside && active[yy * width + xx] && mask[yy * width + xx] === 1;
-                if (dilate) {
-                  if (isBlack) black++;
-                } else if (!isBlack) {
-                  black--;
-                }
-              }
+    // A light 3x3 Gaussian pass creates antialiased, less stair-stepped
+    // boundaries. It returns grayscale edge coverage rather than re-binarizing.
+    function smoothMask(mask, width, height, active) {
+      const output = new Uint8Array(mask.length);
+      const kernel = [1, 2, 1];
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = y * width + x;
+          if (!active[i]) continue;
+          let weightedBlack = 0;
+          let totalWeight = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const yy = y + dy;
+            if (yy < 0 || yy >= height) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              const xx = x + dx;
+              if (xx < 0 || xx >= width) continue;
+              const j = yy * width + xx;
+              if (!active[j]) continue;
+              const weight = kernel[dx + 1] * kernel[dy + 1];
+              totalWeight += weight;
+              if (mask[j]) weightedBlack += weight;
             }
-            next[i] = dilate ? (black > 0 ? 1 : 0) : (black === 9 ? 1 : 0);
           }
+          output[i] = totalWeight ? 255 - Math.round(255 * weightedBlack / totalWeight) : 255;
         }
-        mask = next;
       }
-      return mask;
+      return output;
     }
 
     function processImage(imageData, width, height) {
       const input = imageData.data;
       const count = width * height;
-      const threshold = Number($('threshold').value);
+      const threshold = 160;
       const preserveAlpha = $('preserveAlpha').checked;
       const mask = new Uint8Array(count);
       const active = new Uint8Array(count);
 
       for (let i = 0, p = 0; i < count; i++, p += 4) {
         const alpha = input[p + 3];
-        if (alpha < 8) {
-          if (preserveAlpha) continue;
-          active[i] = 1;
-          mask[i] = 0;
-          continue;
-        }
+        if (alpha < 8) continue;
         active[i] = 1;
         const luminance = 0.2126 * input[p] + 0.7152 * input[p + 1] + 0.0722 * input[p + 2];
         mask[i] = luminance <= threshold ? 1 : 0;
       }
 
       removeSmallComponents(mask, width, height, Number($('specks').value), active);
-      let result = smoothMask(mask, width, height, Number($('smooth').value), active);
-      result = changeWeight(result, width, height, Number($('weight').value), active);
+      fillSmallHoles(mask, width, height, Number($('holes').value), active);
+      const coverage = smoothMask(mask, width, height, active);
 
       const output = new ImageData(width, height);
       const out = output.data;
@@ -462,8 +464,7 @@
           out[p] = out[p + 1] = out[p + 2] = 255;
           out[p + 3] = preserveAlpha ? input[p + 3] : 255;
         } else {
-          const value = result[i] ? 0 : 255;
-          out[p] = out[p + 1] = out[p + 2] = value;
+          out[p] = out[p + 1] = out[p + 2] = coverage[i];
           out[p + 3] = preserveAlpha ? input[p + 3] : 255;
         }
       }
@@ -538,13 +539,32 @@
     $('fileInput').addEventListener('change', event => loadFile(event.target.files[0]));
     controls.forEach(id => $(id).addEventListener('input', scheduleRender));
     $('reset').addEventListener('click', () => {
-      $('threshold').value = 160;
       $('specks').value = 8;
-      $('smooth').value = 1;
-      $('weight').value = 0;
+      $('holes').value = 100;
       $('preserveAlpha').checked = true;
       scheduleRender();
     });
+    $('preview').addEventListener('click', () => {
+      if (!sourcePixels) return;
+      // Open synchronously from the click so browser popup blockers allow it.
+      const popup = window.open('', '_blank');
+      if (!popup) {
+        setStatus('Popup blocked. Allow popups for this page and try again.');
+        return;
+      }
+      popup.document.write('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cleaned PNG Preview</title><style>body{margin:0;padding:24px;background:#222;color:#eee;font:14px system-ui;text-align:center}img{display:block;max-width:100%;height:auto;margin:20px auto;background:white;box-shadow:0 2px 18px #0008}p{color:#bbb}</style></head><body><h1>Cleaned PNG</h1><p>Preview of the current cleanup. Close this tab to return to the tool.</p><div id="image">Preparing preview…</div></body></html>');
+      popup.document.close();
+      cleanedCanvas.toBlob(blob => {
+        if (!blob || popup.closed) return;
+        const url = URL.createObjectURL(blob);
+        const image = popup.document.createElement('img');
+        image.alt = 'Cleaned PNG preview';
+        image.src = url;
+        popup.document.getElementById('image').replaceChildren(image);
+        popup.addEventListener('beforeunload', () => URL.revokeObjectURL(url), { once: true });
+      }, 'image/png');
+    });
+
     $('download').addEventListener('click', () => {
       if (!sourcePixels) return;
       cleanedCanvas.toBlob(blob => {
