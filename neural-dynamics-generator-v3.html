@@ -1609,7 +1609,19 @@ function polygonBounds(shape) {
   const xs=shape.map(p=>p[0]),ys=shape.map(p=>p[1]);
   return {minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)};
 }
+function pointInPolygon(point,shape) {
+  const [x,y]=point;
+  let inside=false;
+  for(let i=0,j=shape.length-1;i<shape.length;j=i++) {
+    const [xi,yi]=shape[i],[xj,yj]=shape[j];
+    if(((yi>y)!==(yj>y))&&x<(xj-xi)*(y-yi)/(yj-yi)+xi) inside=!inside;
+  }
+  return inside;
+}
 function polygonPairDistance(a,b,limit=Infinity) {
+  // Edge-to-edge distance alone misses a polygon wholly contained by another.
+  // Nested cutouts are overlapping openings, so report zero before measuring edges.
+  if(pointInPolygon(a[0],b)||pointInPolygon(b[0],a)) return 0;
   const ba=polygonBounds(a),bb=polygonBounds(b);
   const dx=Math.max(0,ba.minX-bb.maxX,bb.minX-ba.maxX);
   const dy=Math.max(0,ba.minY-bb.maxY,bb.minY-ba.maxY);
