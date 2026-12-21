@@ -1773,8 +1773,13 @@ document.getElementById('btn_download_plotter_svg').onclick=()=>{
     const step=spacing/25.4*PPI;
     const stroke=pen/25.4*PPI;
     let d='',lines=0;
-    // Keep the full stroke inside the panel at its top and bottom edges.
-    for(let y=stroke/2;y<=h-stroke/2+1e-6;y+=step) {
+    // Place the first and last stroke half a pen-width from the panel edges.
+    // Distribute rows evenly so the final gap cannot exceed the requested spacing.
+    const usableHeight=Math.max(0,h-stroke);
+    const rowIntervals=Math.max(1,Math.ceil(usableHeight/step));
+    const actualStep=usableHeight/rowIntervals;
+    for(let row=0;row<=rowIntervals;row++) {
+      const y=stroke/2+row*actualStep;
       for(const [x1,x2] of scanlineWebSegments(design,y)) {
         d+=`M${x1.toFixed(3)} ${y.toFixed(3)}H${x2.toFixed(3)}`;
         lines++;
