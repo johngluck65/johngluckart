@@ -237,7 +237,23 @@
   <div class="btn-row">
     <button id="btn_download_image" type="button">⬇ Download image (PNG)</button>
   </div>
-  <p class="note">Saves the artwork exactly as it appears in the full-screen preview.</p>
+  <div class="btn-row" style="margin-top:8px">
+    <button id="btn_download_filled_svg" type="button">Download filled SVG</button>
+    <button id="btn_download_plotter_svg" type="button">Download plotter SVG</button>
+  </div>
+  <div class="ctrl" style="margin-top:10px">
+    <label for="plotter_pen_mm">Plotter pen width</label>
+    <input id="plotter_pen_mm" type="number" min="0.05" max="2" step="0.05" value="0.20" style="width:76px">
+    <span class="note">mm</span>
+  </div>
+  <div class="ctrl">
+    <label for="plotter_spacing_mm">Fill spacing</label>
+    <input id="plotter_spacing_mm" type="number" min="0.05" max="2" step="0.05" value="0.18" style="width:76px">
+    <span class="note">mm between plotted lines</span>
+  </div>
+  <p class="note">Filled SVG preserves the black web as vector shapes. Plotter SVG converts the black web into horizontal pen strokes. The paper dimensions are taken from the generator's current panel size.</p>
+  <button id="btn_analyze_plotter_geometry" type="button" style="background:#333;color:#e8e8e0">Analyze minimum features and gaps</button>
+  <p id="plotter_geometry_status" class="note" aria-live="polite">Run the geometry check to measure the narrowest web, panel border, and opening.</p>
 
 </div>
 
@@ -1523,6 +1539,259 @@ document.getElementById('btn_download_image').onclick=()=>{
   canvas.toBlob(blob=>{
     if(blob) Fab.downloadBlob(blob,'voronoi-image-web.png');
   },'image/png');
+};
+
+// Export the actual generated polygon geometry, not a trace of the preview PNG.
+// The filled path uses even-odd fill: the panel is black and every generated
+// cutout is a transparent hole.
+function plotterGeometryPath(design) {
+  const panelW=panelWIn*PPI, panelH=panelHIn*PPI;
+  const ox=artXIn*PPI, oy=artYIn*PPI;
+  let d=`M0 0H${panelW.toFixed(4)}V${panelH.toFixed(4)}H0Z`;
+  for(const shape of design.cutouts) {
+    if(!shape||shape.length<3) continue;
+    d+='M'+(shape[0][0]+ox).toFixed(4)+' '+(shape[0][1]+oy).toFixed(4);
+    for(let i=1;i<shape.length;i++)
+      d+='L'+(shape[i][0]+ox).toFixed(4)+' '+(shape[i][1]+oy).toFixed(4);
+    d+='Z';
+  }
+  return d;
+}
+function currentPlotterSvgSettings() {
+  const pen=Number(document.getElementById('plotter_pen_mm').value);
+  const spacing=Number(document.getElementById('plotter_spacing_mm').value);
+  if(!Number.isFinite(pen)||pen<0.05||pen>2) throw new Error('Pen width must be between 0.05 and 2 mm.');
+  if(!Number.isFinite(spacing)||spacing<0.05||spacing>2) throw new Error('Fill spacing must be between 0.05 and 2 mm.');
+  if(spacing>pen) throw new Error('Fill spacing should not exceed pen width, or gaps may remain between strokes.');
+  return {pen,spacing};
+}
+function svgDocument(inner,widthMm,heightMm) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${widthMm.toFixed(3)}mm" height="${heightMm.toFixed(3)}mm" viewBox="0 0 ${(panelWIn*PPI).toFixed(4)} ${(panelHIn*PPI).toFixed(4)}">
+${inner}
+</svg>`;
+}
+document.getElementById('btn_download_filled_svg').onclick=()=>{
+  const design=designs[0]; if(!design) return;
+  const w=panelWIn*PPI,h=panelHIn*PPI;
+  const path=plotterGeometryPath(design);
+  const svg=svgDocument(`<path d="${path}" fill="#000" fill-rule="evenodd" clip-rule="evenodd"/>`,panelWIn*25.4,panelHIn*25.4);
+  Fab.downloadTextFile(svg,'voronoi-image-web-filled.svg','image/svg+xml');
+};
+// Geometry diagnostics operate on the final rounded cutout polygons, not
+// the preview bitmap. Coordinates are converted to millimetres for reporting.
+function pointSegmentDistance(p,a,b) {
+  const dx=b[0]-a[0],dy=b[1]-a[1],length2=dx*dx+dy*dy;
+  if(length2<1e-16) return Math.hypot(p[0]-a[0],p[1]-a[1]);
+  const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/length2));
+  return Math.hypot(p[0]-(a[0]+t*dx),p[1]-(a[1]+t*dy));
+}
+function orientation2d(a,b,c) {
+  return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+}
+function segmentsIntersect(a,b,c,d) {
+  const o1=orientation2d(a,b,c),o2=orientation2d(a,b,d);
+  const o3=orientation2d(c,d,a),o4=orientation2d(c,d,b);
+  const eps=1e-8;
+  if(((o1>eps&&o2< -eps)||(o1< -eps&&o2>eps))&&
+     ((o3>eps&&o4< -eps)||(o3< -eps&&o4>eps))) return true;
+  const on=(p,q,r)=>Math.abs(orientation2d(p,q,r))<=eps&&
+    r[0]>=Math.min(p[0],q[0])-eps&&r[0]<=Math.max(p[0],q[0])+eps&&
+    r[1]>=Math.min(p[1],q[1])-eps&&r[1]<=Math.max(p[1],q[1])+eps;
+  return on(a,b,c)||on(a,b,d)||on(c,d,a)||on(c,d,b);
+}
+function segmentDistance(a,b,c,d) {
+  if(segmentsIntersect(a,b,c,d)) return 0;
+  return Math.min(pointSegmentDistance(a,c,d),pointSegmentDistance(b,c,d),
+                  pointSegmentDistance(c,a,b),pointSegmentDistance(d,a,b));
+}
+function polygonBounds(shape) {
+  const xs=shape.map(p=>p[0]),ys=shape.map(p=>p[1]);
+  return {minX:Math.min(...xs),maxX:Math.max(...xs),minY:Math.min(...ys),maxY:Math.max(...ys)};
+}
+function pointInPolygon(point,shape) {
+  const [x,y]=point;
+  let inside=false;
+  for(let i=0,j=shape.length-1;i<shape.length;j=i++) {
+    const [xi,yi]=shape[i],[xj,yj]=shape[j];
+    if(((yi>y)!==(yj>y))&&x<(xj-xi)*(y-yi)/(yj-yi)+xi) inside=!inside;
+  }
+  return inside;
+}
+function polygonPairDistance(a,b,limit=Infinity) {
+  // Edge-to-edge distance alone misses a polygon wholly contained by another.
+  // Nested cutouts are overlapping openings, so report zero before measuring edges.
+  if(pointInPolygon(a[0],b)||pointInPolygon(b[0],a)) return 0;
+  const ba=polygonBounds(a),bb=polygonBounds(b);
+  const dx=Math.max(0,ba.minX-bb.maxX,bb.minX-ba.maxX);
+  const dy=Math.max(0,ba.minY-bb.maxY,bb.minY-ba.maxY);
+  const bboxDistance=Math.hypot(dx,dy);
+  if(bboxDistance>=limit) return bboxDistance;
+  let best=Infinity;
+  for(let i=0;i<a.length;i++) {
+    const a1=a[i],a2=a[(i+1)%a.length];
+    for(let j=0;j<b.length;j++) {
+      const b1=b[j],b2=b[(j+1)%b.length];
+      // Cheap segment bounding-box lower bound before exact distance.
+      const gapX=Math.max(0,Math.min(a1[0],a2[0])-Math.max(b1[0],b2[0]),
+                            Math.min(b1[0],b2[0])-Math.max(a1[0],a2[0]));
+      const gapY=Math.max(0,Math.min(a1[1],a2[1])-Math.max(b1[1],b2[1]),
+                            Math.min(b1[1],b2[1])-Math.max(a1[1],a2[1]));
+      if(Math.hypot(gapX,gapY)>=best) continue;
+      best=Math.min(best,segmentDistance(a1,a2,b1,b2));
+      if(best===0) return 0;
+    }
+  }
+  return best;
+}
+function minimumPolygonWidth(shape) {
+  let minimum=Infinity;
+  for(let i=0;i<shape.length;i++) {
+    const a=shape[i],b=shape[(i+1)%shape.length];
+    const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+    if(len<1e-9) continue;
+    const nx=-dy/len,ny=dx/len;
+    let lo=Infinity,hi=-Infinity;
+    for(const p of shape) {
+      const projection=p[0]*nx+p[1]*ny;
+      lo=Math.min(lo,projection);hi=Math.max(hi,projection);
+    }
+    minimum=Math.min(minimum,hi-lo);
+  }
+  return minimum;
+}
+function analyzePlotterGeometry(design) {
+  const ox=artXIn*PPI,oy=artYIn*PPI;
+  const shapes=(design?.cutouts||[]).filter(shape=>shape&&shape.length>=3)
+    .map(shape=>shape.map(([x,y])=>[x+ox,y+oy]));
+  const panelW=panelWIn*PPI,panelH=panelHIn*PPI;
+  if(!shapes.length) throw new Error('No valid cutout polygons are available.');
+  let minOpening=Infinity,minPanelBorder=Infinity;
+  const bounds=shapes.map(polygonBounds);
+  for(const shape of shapes) {
+    minOpening=Math.min(minOpening,minimumPolygonWidth(shape));
+    for(const [x,y] of shape)
+      minPanelBorder=Math.min(minPanelBorder,x,panelW-x,y,panelH-y);
+  }
+  // Sweep in X so distant polygons are skipped. The bbox lower bound and
+  // current best distance prune most pairs even for dense layouts.
+  const order=shapes.map((shape,i)=>({i,b:bounds[i]})).sort((a,b)=>a.b.minX-b.b.minX);
+  let minWeb=Infinity,closestPair=null,pairsChecked=0;
+  // Seed the branch-and-bound search with one exact pair distance. Without
+  // this, the initial Infinity bound would force an expensive all-pairs pass.
+  if(order.length>1) {
+    const first=order[0].i,second=order[1].i;
+    minWeb=polygonPairDistance(shapes[first],shapes[second]);
+    closestPair=[first,second];
+    pairsChecked=1;
+  }
+  for(let oi=0;oi<order.length;oi++) {
+    const left=order[oi];
+    for(let oj=oi+1;oj<order.length;oj++) {
+      const right=order[oj];
+      if(right.b.minX-left.b.maxX>=minWeb) break;
+      const dx=Math.max(0,left.b.minX-right.b.maxX,right.b.minX-left.b.maxX);
+      const dy=Math.max(0,left.b.minY-right.b.maxY,right.b.minY-left.b.maxY);
+      if(Math.hypot(dx,dy)>=minWeb) continue;
+      pairsChecked++;
+      const distance=polygonPairDistance(shapes[left.i],shapes[right.i],minWeb);
+      if(distance<minWeb) {minWeb=distance;closestPair=[left.i,right.i];}
+      if(minWeb===0) break;
+    }
+    if(minWeb===0) break;
+  }
+  const mmPerPx=25.4/PPI;
+  const webMm=minWeb*mmPerPx,borderMm=minPanelBorder*mmPerPx,openingMm=minOpening*mmPerPx;
+  return {webMm,borderMm,openingMm,minimumFeatureMm:Math.min(webMm,borderMm),
+    overlap:!Number.isFinite(webMm)||webMm<0.01,shapeCount:shapes.length,pairsChecked,closestPair};
+}
+document.getElementById('btn_analyze_plotter_geometry').onclick=()=>{
+  const status=document.getElementById('plotter_geometry_status');
+  try {
+    const result=analyzePlotterGeometry(designs[0]);
+    const warnings=[];
+    if(result.overlap) warnings.push('overlapping/touching openings detected');
+    if(result.minimumFeatureMm<MIN_WEB_WIDTH_MM-0.05)
+      warnings.push(`web below the ${MIN_WEB_WIDTH_MM.toFixed(1)} mm design minimum`);
+    if(result.openingMm<MIN_OPENING_WIDTH_MM-0.05)
+      warnings.push(`opening below the ${MIN_OPENING_WIDTH_MM.toFixed(1)} mm design minimum`);
+    status.textContent=`Geometry: ${result.shapeCount} openings · narrowest web ${result.webMm.toFixed(2)} mm · panel-edge border ${result.borderMm.toFixed(2)} mm · narrowest opening ${result.openingMm.toFixed(2)} mm.${warnings.length?' WARNING: '+warnings.join('; ')+'.':' No geometry warnings.'}`;
+  } catch(error) {status.textContent=`Geometry check failed: ${error.message}`;}
+};
+// Intersect each polygon independently, pair its crossings using the standard
+// half-open vertex rule, then union the resulting intervals. This avoids the
+// old global-even/odd assumption, which could mis-pair crossings if polygons
+// ever overlap or touch.
+function scanlineWebSegments(design,y) {
+  const ox=artXIn*PPI,oy=artYIn*PPI,panelW=panelWIn*PPI;
+  const holes=[];
+  for(const shape of design.cutouts) {
+    if(!shape||shape.length<3) continue;
+    const crossings=[];
+    for(let i=0,j=shape.length-1;i<shape.length;j=i++) {
+      const a=shape[j],b=shape[i],ay=a[1]+oy,by=b[1]+oy;
+      if((ay<=y&&by>y)||(by<=y&&ay>y)) {
+        const x=a[0]+ox+(y-ay)*(b[0]-a[0])/(by-ay);
+        if(Number.isFinite(x)) crossings.push(x);
+      }
+    }
+    crossings.sort((a,b)=>a-b);
+    for(let i=0;i+1<crossings.length;i+=2) {
+      const left=Math.max(0,Math.min(panelW,crossings[i]));
+      const right=Math.max(0,Math.min(panelW,crossings[i+1]));
+      if(right-left>1e-6) holes.push([left,right]);
+    }
+  }
+  holes.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const merged=[];
+  for(const interval of holes) {
+    const last=merged[merged.length-1];
+    if(last&&interval[0]<=last[1]+1e-6) last[1]=Math.max(last[1],interval[1]);
+    else merged.push(interval.slice());
+  }
+  const segments=[];let x=0;
+  for(const [left,right] of merged) {
+    if(left>x+0.01) segments.push([x,left]);
+    x=Math.max(x,right);
+  }
+  if(x<panelW-0.01) segments.push([x,panelW]);
+  return segments;
+}
+document.getElementById('btn_download_plotter_svg').onclick=()=>{
+  const design=designs[0]; if(!design) return;
+  try {
+    const {pen,spacing}=currentPlotterSvgSettings();
+    const geometry=analyzePlotterGeometry(design);
+    const geometryWarnings=[];
+    if(geometry.minimumFeatureMm<pen)
+      geometryWarnings.push('the pen is wider than the narrowest web feature');
+    if(geometry.openingMm<pen)
+      geometryWarnings.push('some openings are narrower than the pen');
+    document.getElementById('plotter_geometry_status').textContent=
+      `Geometry: narrowest web ${geometry.webMm.toFixed(2)} mm · panel-edge border ${geometry.borderMm.toFixed(2)} mm · narrowest opening ${geometry.openingMm.toFixed(2)} mm.${geometryWarnings.length?' WARNING: '+geometryWarnings.join('; ')+'.':' Pen-width check passed.'}`;
+    const w=panelWIn*PPI,h=panelHIn*PPI;
+    const step=spacing/25.4*PPI;
+    const stroke=pen/25.4*PPI;
+    let d='',lines=0;
+    // Place the first and last stroke half a pen-width from the panel edges.
+    // Distribute rows evenly so the final gap cannot exceed the requested spacing.
+    const usableHeight=Math.max(0,h-stroke);
+    const rowIntervals=Math.max(1,Math.ceil(usableHeight/step));
+    const actualStep=usableHeight/rowIntervals;
+    for(let row=0;row<=rowIntervals;row++) {
+      const y=stroke/2+row*actualStep;
+      for(const [x1,x2] of scanlineWebSegments(design,y)) {
+        d+=`M${x1.toFixed(3)} ${y.toFixed(3)}H${x2.toFixed(3)}`;
+        lines++;
+      }
+    }
+    const inner=`<path d="${d}" fill="none" stroke="#000" stroke-width="${stroke.toFixed(4)}" stroke-linecap="butt"/>`;
+    const svg=svgDocument(inner,panelWIn*25.4,panelHIn*25.4);
+    Fab.downloadTextFile(svg,'voronoi-image-web-plotter.svg','image/svg+xml');
+    document.getElementById('anim_status').textContent=`Plotter SVG: ${lines.toLocaleString()} pen strokes · ${(panelWIn*25.4).toFixed(1)} × ${(panelHIn*25.4).toFixed(1)} mm · ${pen.toFixed(2)} mm pen · ${spacing.toFixed(2)} mm spacing.`;
+  } catch(error) {
+    document.getElementById('anim_status').textContent=error.message;
+  }
 };
 ['s_count'].forEach(id=>{
   const el=document.getElementById(id), key=id.split('_')[1];
