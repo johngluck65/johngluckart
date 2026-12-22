@@ -7,6 +7,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
   body {
     background: #1a1a1a;
     color: #e8e8e0;
@@ -14,13 +15,13 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 24px 16px;
+    padding: 8px;
     min-height: 100vh;
-    gap: 20px;
+    gap: 8px;
   }
   h1 { font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase; color: #888; font-weight: normal; }
   #c { border-radius: 0; display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 32px); object-fit: contain; background: transparent; cursor: default; }
-  #c.square { width: min(78vmin,900px); height: auto; aspect-ratio: 1; }
+  #preview_stage { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 0; }
   #fullscreen_wrap { gap: 10px; }
   #btn_fullscreen { flex: 0 0 auto; padding: 8px 14px; background: #333; color: #e8e8e0; }
   #fullscreen_wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: min(640px, 100%); }
@@ -63,6 +64,8 @@
   button:hover { opacity: 0.85; }
   #btn_undo_seed { background: #333; color: #e8e8e0; }
   #btn_undo_seed:disabled { opacity: .45; cursor: default; }
+  #s_seed { flex: 1; width: auto; min-width: 0; }
+  #btn_seed { flex: 0 0 auto; padding: 6px 10px; background: #333; color: #e8e8e0; }
   #btn_clear_bg_photo, #btn_clear_l1_photo { flex: 0 0 auto; padding: 6px 12px; background: #333; color: #e8e8e0; }
   #upload_bg, #upload_l1 { flex: 1; min-width: 0; color: #aaa; font: 12px Georgia,serif; }
   .ctrl input[type=number] { width: 80px; background: #333; color: #e8e8e0; border: 1px solid #444; border-radius: 4px; padding: 4px 8px; font-size: 13px; font-family: inherit; }
@@ -83,12 +86,13 @@
   .help-popover p:last-child { margin-bottom: 0; }
   .help-wrap:hover .help-popover, .help-wrap:focus-within .help-popover { display: block; }
   @media (min-width: 1100px) {
-    body { display: grid; grid-template-columns: minmax(0,1fr) minmax(400px,640px); grid-template-areas: "title title" "full panel" "canvas panel"; align-items: start; justify-items: center; }
+    body { display: grid; grid-template-columns: minmax(0,1fr) minmax(380px,560px); grid-template-areas: "title title" "full panel" "preview panel"; align-items: start; justify-items: center; gap: 8px 12px; }
     h1 { grid-area: title; }
     #fullscreen_wrap { grid-area: full; width: 100%; }
-    /* Keep the preview inside its own column. Without this the 16:9 canvas
-       keeps its intrinsic width and spills over the control panel. */
-    #c { grid-area: canvas; max-width: 100%; max-height: calc(100vh - 170px); }
+    /* Portrait preview column: full viewport height, minimal outer padding.
+       The canvas inside keeps the aspect of the selected device. */
+    #preview_stage { grid-area: preview; position: sticky; top: 8px; align-self: start; width: 100%; height: calc(100vh - 120px); }
+    #c { max-width: 100%; max-height: 100%; }
     .panel { grid-area: panel; width: 100%; }
   }
 </style>
@@ -96,11 +100,10 @@
 <body>
 <h1>Voronoi Image Web</h1>
 <div id="fullscreen_wrap">
-  <div class="ctrl"><label for="s_preview_fit">preview size</label><select id="s_preview_fit"><option value="square">square</option><option value="screen" selected>fit to screen</option></select></div>
   <button id="btn_fullscreen" type="button">⛶ Open full-screen view</button>
   <p id="full_preview_note" class="note">Opens one separate window that stays linked to these controls.</p>
 </div>
-<canvas id="c" width="2400" height="1800"></canvas>
+<div id="preview_stage"><canvas id="c" width="2400" height="1800"></canvas></div>
 <img id="preview_window_image" alt="Live Voronoi design preview">
 
 <div class="panel">
@@ -120,6 +123,12 @@
   <hr class="divider">
   <p class="section-label">arrangement</p>
   <div class="ctrl">
+    <label for="s_seed">base seed</label>
+    <input type="number" id="s_seed" min="0" max="4294967295" step="1">
+    <button id="btn_seed" type="button">change seed</button>
+  </div>
+  <p class="note">Each piece gets a repeatable pattern derived from this seed.</p>
+  <div class="ctrl">
     <label>layout</label>
     <select id="s_layout">
       <option value="surface" selected>soft surface warp</option>
@@ -135,7 +144,7 @@
     <input type="range" id="s_seed_contrast" min="0" max="80" value="25" step="1">
     <span id="v_seed_contrast">25%</span>
   </div>
-  <div class="ctrl">
+  <div class="ctrl" id="seed_direction_ctrl">
     <label for="s_seed_direction">density direction</label>
     <input type="range" id="s_seed_direction" min="0" max="360" value="0" step="15">
     <span id="v_seed_direction">0° →</span>
@@ -166,17 +175,17 @@
       <option value="linear">linear</option>
     </select>
   </div>
-  <div class="ctrl">
+  <div class="ctrl" id="web_amplitude_ctrl">
     <label for="s_web_amplitude">wave depth (extra per side)</label>
     <input type="range" id="s_web_amplitude" min="0" max="1" value="0.25" step="0.05">
     <span id="v_web_amplitude">0.25 mm</span>
   </div>
-  <div class="ctrl">
+  <div class="ctrl" id="wave_count_ctrl">
     <label for="s_wave_count">number of waves</label>
     <input type="range" id="s_wave_count" min="0" max="4" value="3" step="1">
     <span id="v_wave_count">3</span>
   </div>
-  <p class="note">Wave depth only adds material. Each opening keeps at least 0.75 mm on every side (1.5 mm web minimum).</p>
+  <p class="note" id="wave_note">Wave depth only adds material. Each opening keeps at least 0.75 mm on every side (1.5 mm web minimum).</p>
   <select id="s_manual_mode" hidden><option value="off" selected>off</option></select>
   <button id="btn_undo_seed" type="button" hidden disabled></button>
   <p id="manual_note" hidden></p>
@@ -236,7 +245,6 @@
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
-const previewSizing = document.getElementById('s_preview_fit');
 const fullscreenButton=document.getElementById('btn_fullscreen');
 const previewOnly=typeof location!=='undefined'&&new URLSearchParams(location.search).get('preview')==='1';
 const embeddedBrowser=(typeof navigator!=='undefined'&&/Electron|Codex/i.test(navigator.userAgent||''))||window.self!==window.top;
@@ -287,12 +295,6 @@ function schedulePreviewWindowUpdate() {
     try {previewWindow.postMessage({type:'voronoi-preview-frame',image:canvas.toDataURL('image/png')},'*');}
     catch(error) {previewWindow=null;previewReady=false;}
   },60);
-}
-function applyPreviewSizing() {
-  // Size comes from CSS (#c and #c.square), which keeps the canvas inside its
-  // grid column next to the control panel. Inline sizes would let the 16:9
-  // preview spill over the panel.
-  canvas.classList.toggle('square',previewSizing.value==='square');
 }
 let W = 0, H = 0, PPI = 1, designWIn = 0, designHIn = 0, panelWIn = 0, panelHIn = 0, artXIn = 0, artYIn = 0;
 // While an animation frame sets several sliders, hold rendering until every
@@ -363,7 +365,7 @@ const MAX_CELL_COUNT = 3000;
 const SIZE_GRADIENT = 0;
 const CORNER_ROUNDNESS = 2;
 const OPENING_PACKING = 1;
-const MASTER_PATTERN_SEED = (Math.random()*0x100000000)>>>0;
+let MASTER_PATTERN_SEED = (Math.random()*0x100000000)>>>0;
 const MIN_WEB_JUNCTION_ANGLE = Math.PI/12;
 const MIN_CELL_EDGE_RATIO = 0.025;
 // Seeded PRNG and polygon math come from assets/fab-core.js. The local names
@@ -460,7 +462,6 @@ function prepareLayout() {
   W=designWIn*PPI; H=designHIn*PPI;
   sheetW=Math.round(stockWIn*PPI); sheetH=Math.round(stockHIn*PPI);
   canvas.width=Math.max(1,Math.round(W)); canvas.height=Math.max(1,Math.round(H));
-  applyPreviewSizing();
   document.getElementById('layout_info').textContent=`${devicePreset().label} screen · cut piece ${panelWIn} × ${panelHIn} in.`;
   document.getElementById('mat_info').textContent=`No mat opening: the artwork fills the whole ${designWIn} × ${designHIn} in cut piece.`;
   document.getElementById('size_details').textContent=`Minimum standard paper size: ${stockWIn} × ${stockHIn} in (${stock.label}).`;
@@ -1147,7 +1148,6 @@ function draw() {
   const viewH=Math.max(1,Math.round(panelHIn*PPI));
   if(canvas.width!==viewW) canvas.width=viewW;
   if(canvas.height!==viewH) canvas.height=viewH;
-  applyPreviewSizing();
   ctx.clearRect(0,0,viewW,viewH);
   // Layer 1 is the paper web and covers the whole panel. The cut openings
   // clip the background fill, which is the true base behind the paper.
@@ -1528,18 +1528,20 @@ document.getElementById('btn_download_image').onclick=()=>{
   const el=document.getElementById(id), key=id.split('_')[1];
   el.oninput=()=>{clearManualEdits();document.getElementById('v_'+key).textContent=el.value;generate();};
 });
-document.getElementById('s_web_mode').onchange=generate;
+document.getElementById('s_web_mode').onchange=()=>{updateDependentControls();generate();};
 document.getElementById('s_web_amplitude').oninput=()=>{
   document.getElementById('v_web_amplitude').textContent=`${(+document.getElementById('s_web_amplitude').value).toFixed(1)} mm`;
   generate();
 };
 document.getElementById('s_wave_count').oninput=()=>{
   document.getElementById('v_wave_count').textContent=document.getElementById('s_wave_count').value;
+  updateDependentControls();
   generate();
 };
 document.getElementById('s_seed_contrast').oninput=()=>{
   clearManualEdits();
   document.getElementById('v_seed_contrast').textContent=document.getElementById('s_seed_contrast').value+'%';
+  updateDependentControls();
   generate();
 };
 document.getElementById('s_seed_direction').oninput=()=>{
@@ -1549,11 +1551,21 @@ document.getElementById('s_seed_direction').oninput=()=>{
   document.getElementById('v_seed_direction').textContent=`${deg}° ${arrows[Math.round(deg/45)]}`;
   generate();
 };
-function updatePoissonCenterVisibility() {
-  const visible=document.getElementById('s_layout').value==='poisson';
-  document.getElementById('poisson_center_x_ctrl').hidden=!visible;
-  document.getElementById('poisson_center_y_ctrl').hidden=!visible;
-  document.getElementById('poisson_center_note').hidden=!visible;
+function updateDependentControls() {
+  // Hide controls that cannot affect the current selection. Values are kept,
+  // so switching back restores the previous setting.
+  const poisson=document.getElementById('s_layout').value==='poisson';
+  document.getElementById('poisson_center_x_ctrl').hidden=!poisson;
+  document.getElementById('poisson_center_y_ctrl').hidden=!poisson;
+  document.getElementById('poisson_center_note').hidden=!poisson;
+
+  const wavesOn=document.getElementById('s_web_mode').value!=='off';
+  const waveCount=+document.getElementById('s_wave_count').value;
+  document.getElementById('wave_count_ctrl').hidden=!wavesOn;
+  document.getElementById('web_amplitude_ctrl').hidden=!wavesOn||waveCount===0;
+  document.getElementById('wave_note').hidden=!wavesOn;
+
+  document.getElementById('seed_direction_ctrl').hidden=+document.getElementById('s_seed_contrast').value===0;
   refreshAnimRowVisibility();
 }
 ['s_poisson_x','s_poisson_y'].forEach(id=>{
@@ -1565,7 +1577,7 @@ function updatePoissonCenterVisibility() {
     if(document.getElementById('s_layout').value==='poisson') {clearManualEdits();generate();}
   };
 });
-document.getElementById('s_layout').onchange=()=>{clearManualEdits();updatePoissonCenterVisibility();generate();};
+document.getElementById('s_layout').onchange=()=>{clearManualEdits();updateDependentControls();generate();};
 document.getElementById('s_manual_mode').onchange=()=>{
   activeSeedDrag=null;
   canvas.style.cursor=document.getElementById('s_manual_mode').value==='move'?'grab':'crosshair';
@@ -1573,6 +1585,26 @@ document.getElementById('s_manual_mode').onchange=()=>{
   draw();
 };
 document.getElementById('btn_undo_seed').onclick=undoManualSeedEdit;
+
+// Base seed field: V3 originally used only an internal random master seed.
+// Exposing it keeps runs repeatable and lets the change-seed button pick a new
+// random value in the input's allowed range.
+const seedInput=document.getElementById('s_seed');
+function applyMasterSeed(value) {
+  const clamped=Math.max(0,Math.min(4294967295,Math.floor(Number(value)||0)));
+  MASTER_PATTERN_SEED=clamped>>>0;
+  seedInput.value=String(MASTER_PATTERN_SEED);
+  clearManualEdits();
+  generate();
+}
+seedInput.value=String(MASTER_PATTERN_SEED);
+seedInput.onchange=()=>applyMasterSeed(seedInput.value);
+document.getElementById('btn_seed').onclick=()=>{
+  const current=seedInput.value;
+  let next=current;
+  while(next===current) next=String(Math.floor(Math.random()*0x100000000));
+  applyMasterSeed(next);
+};
 
 // ── Slider animation / recording ─────────────────────────────────
 // Every range slider in the panel can be added to an A→B sweep. All ticked
@@ -1913,7 +1945,7 @@ btnAnimate.onclick=async()=>{
   const format=document.getElementById('s_anim_format').value;
   const active=[];
   for(const item of animSliders) {
-    if(!item.check.checked) continue;
+    if(!item.check.checked||item.row.hidden) continue;
     active.push({el:item.el,a:readAnimEndpoint(item.a,item.el),b:readAnimEndpoint(item.b,item.el)});
   }
   if(!active.length) {
@@ -1944,7 +1976,7 @@ btnAnimate.onclick=async()=>{
   }
 };
 
-updatePoissonCenterVisibility();
+updateDependentControls();
 fillLayerKeys.forEach(updateFillControls);
 refreshAnimRowVisibility();
 Fab.enableRangeKeyboard(document);
@@ -1952,9 +1984,20 @@ if(!previewOnly) {
   // Start from the shape of the device being used. The selector still
   // overrides it, so a phone can preview a desktop piece and vice versa.
   const deviceSelect=document.getElementById('s_device');
-  deviceSelect.value=window.innerWidth<640?'phone':window.innerWidth<1100?'tablet':'desktop';
-  previewSizing.onchange=applyPreviewSizing;
-  applyPreviewSizing();
+  const autoDevice=()=>window.innerWidth<640?'phone':window.innerWidth<1100?'tablet':'desktop';
+  let deviceManual=false, resizeTimer=null;
+  deviceSelect.addEventListener('change',()=>{deviceManual=true;});
+  window.addEventListener('resize',()=>{
+    if(deviceManual) return;
+    clearTimeout(resizeTimer);
+    resizeTimer=setTimeout(()=>{
+      const next=autoDevice();
+      if(deviceSelect.value===next) return;
+      deviceSelect.value=next;
+      document.getElementById('s_opening').onchange();
+    },200);
+  });
+  deviceSelect.value=autoDevice();
   generate();
 }
 </script>

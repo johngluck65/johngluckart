@@ -7,6 +7,7 @@
 
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
   body {
     background: #1a1a1a;
     color: #e8e8e0;
@@ -14,45 +15,60 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 24px 16px;
+    padding: 8px;
     min-height: 100vh;
-    gap: 16px;
+    gap: 8px;
   }
   h1 { font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase; color: #888; font-weight: normal; }
   /* Preview and controls side by side, so a slider change is visible while you
-     drag it. The preview sticks to the top while the taller panel scrolls. */
+     drag it. The preview column is portrait and nearly fills the viewport;
+     the artwork inside keeps its own sheet/device aspect automatically. */
   .workspace {
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    gap: 20px;
+    gap: 10px;
     width: 100%;
-    max-width: 1280px;
+    max-width: none;
   }
   .preview {
     position: sticky;
-    top: 16px;
+    top: 8px;
     flex: 1 1 auto;
+    width: 100%;
+    max-width: min(75vh, 100%);
+    height: calc(100vh - 16px);
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
+    justify-items: center;
+    gap: 6px;
   }
-  #c { border-radius: 6px; display: block; width: 100%; height: auto; cursor: crosshair; }
+  .preview-stage {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #c { border-radius: 6px; display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; cursor: crosshair; }
   .panel {
     background: #242424;
     border-radius: 10px;
-    padding: 18px 20px;
+    padding: 14px 16px;
     width: 380px;
     flex: 0 0 380px;
     display: flex;
     flex-direction: column;
-    gap: 11px;
+    gap: 9px;
   }
   @media (max-width: 1040px) {
     .workspace { flex-direction: column; align-items: center; }
-    .preview { position: static; width: 100%; }
+    .preview { position: static; width: 100%; max-width: none; height: auto; }
+    .preview-stage { height: auto; }
+    #c { width: 100%; height: auto; max-height: none; }
     .panel { width: 640px; max-width: 100%; flex: 0 0 auto; }
   }
   .ctrl { display: flex; align-items: center; gap: 12px; }
@@ -62,6 +78,10 @@
   .ctrl input[type=checkbox] { width: 18px; height: 18px; accent-color: #F5C800; cursor: pointer; }
   .ctrl input[type=checkbox]:focus-visible { outline: 2px solid #F5C800; outline-offset: 3px; border-radius: 3px; }
   .ctrl span { font-size: 13px; font-weight: bold; color: #F5C800; min-width: 30px; text-align: right; }
+  .ctrl input[type=number] {
+    flex: 1; min-width: 0; background: #333; color: #e8e8e0; border: 1px solid #444;
+    border-radius: 4px; padding: 4px 8px; font-size: 13px; font-family: inherit;
+  }
   .ctrl select {
     flex: 1; background: #333; color: #e8e8e0; border: 1px solid #444;
     border-radius: 4px; padding: 4px 8px; font-size: 13px;
@@ -78,7 +98,7 @@
     transition: opacity 0.15s;
   }
   button:hover { opacity: 0.85; }
-  #btn_gen { background: #F5C800; color: #1a1a1a; font-weight: bold; }
+  #btn_seed { flex: 0 0 auto; padding: 6px 10px; background: #333; color: #e8e8e0; }
   #btn_svg { background: #333; color: #e8e8e0; }
   #btn_fullscreen { background:#333; color:#eee; padding:9px 14px; margin:0; flex:0 0 auto; }
   #c:fullscreen { width:100vw !important; height:100vh !important; max-width:100vw; object-fit:contain; background:#fff; border-radius:0; cursor:default; }
@@ -90,7 +110,7 @@
 <main class="workspace">
 <section class="preview">
 <button id="btn_fullscreen" type="button">⛶ Full size view</button>
-<canvas id="c" width="3000" height="2200"></canvas>
+<div class="preview-stage"><canvas id="c" width="3000" height="2200"></canvas></div>
 </section>
 
 <div class="panel">
@@ -100,7 +120,7 @@
   <p class="note" id="material_info">Standard sheet sizes, cut spacing, and cell capacity follow the selected material.</p>
   <div class="ctrl" id="border_ctrl"><label for="s_border">support border</label><input type="checkbox" id="s_border" checked><span id="v_border"></span></div>
   <p class="note" id="border_info">The whole sheet is the piece for non-paper materials; the support border is optional and sized to the material.</p>
-  <div class="ctrl"><label id="size_label">minimum mat size</label><select id="s_frame"></select></div>
+  <div class="ctrl" id="frame_ctrl"><label id="size_label">minimum mat size</label><select id="s_frame"></select></div>
   <p class="note" id="layout_info">The visible art opening is set by the selected mat size.</p>
   <hr class="divider">
   <p class="section-label">variable-density cellular field</p>
@@ -111,20 +131,20 @@
   <p class="note">Adds broad, smooth changes in cell size across the whole panel. Attractors create separate, localized dense regions.</p>
   <div class="ctrl"><label>boundary softness</label><input type="range" id="s_softness" min="0" max="100" value="60"><span id="v_softness">60</span></div>
   <div class="ctrl"><label>contour character</label><input type="range" id="s_contour" min="0" max="100" value="25"><span id="v_contour">25</span></div>
-  <div class="ctrl"><label>base seed</label><input type="number" id="s_seed" min="0" max="99999999" value="18427" step="1"><span></span></div>
+  <div class="ctrl"><label>base seed</label><input type="number" id="s_seed" min="0" max="99999999" value="18427" step="1"><button id="btn_seed" type="button">change seed</button></div>
   <p class="note">Each panel gets a different repeatable pattern derived from this seed.</p>
   <hr class="divider">
   <p class="section-label">localized density attractor</p>
   <div class="ctrl"><label>attractor count</label><select id="s_attractors"><option value="0">none</option><option value="1" selected>one</option><option value="2">two</option><option value="3">three</option><option value="4">four</option></select></div>
-  <div class="ctrl"><label>attractor placement</label><select id="s_placement"><option value="free" selected>free (position sliders)</option><option value="corners">four corners</option><option value="center">center cluster</option></select></div>
-  <div class="ctrl"><label>horizontal position</label><input type="range" id="s_ax" min="10" max="90" value="68"><span id="v_ax">68</span></div>
-  <div class="ctrl"><label>vertical position</label><input type="range" id="s_ay" min="10" max="90" value="37"><span id="v_ay">37</span></div>
-  <p class="note">Corners and center place the attractors automatically; the position sliders only apply to free placement. With four free attractors the sliders set the corners of their rectangle.</p>
-  <div class="ctrl"><label>density strength</label><input type="range" id="s_strength" min="1" max="10" value="7"><span id="v_strength">7</span></div>
-  <div class="ctrl"><label>transition spread</label><input type="range" id="s_spread" min="6" max="35" value="19"><span id="v_spread">19</span></div>
+  <div class="ctrl" id="attractor_placement_ctrl"><label>attractor placement</label><select id="s_placement"><option value="free" selected>free (position sliders)</option><option value="corners">four corners</option><option value="center">center cluster</option></select></div>
+  <div class="ctrl" id="attractor_ax_ctrl"><label>horizontal position</label><input type="range" id="s_ax" min="10" max="90" value="68"><span id="v_ax">68</span></div>
+  <div class="ctrl" id="attractor_ay_ctrl"><label>vertical position</label><input type="range" id="s_ay" min="10" max="90" value="37"><span id="v_ay">37</span></div>
+  <p class="note" id="attractor_position_note">Corners and center place the attractors automatically; the position sliders only apply to free placement. With four free attractors the sliders set the corners of their rectangle.</p>
+  <div class="ctrl" id="attractor_strength_ctrl"><label>density strength</label><input type="range" id="s_strength" min="1" max="10" value="7"><span id="v_strength">7</span></div>
+  <div class="ctrl" id="attractor_spread_ctrl"><label>transition spread</label><input type="range" id="s_spread" min="6" max="35" value="19"><span id="v_spread">19</span></div>
   <hr class="divider">
   <p class="section-label">cell geometry</p>
-  <div class="btn-row"><button id="btn_gen">↻ regenerate</button><button id="btn_svg">⬇ Fabricator SVG</button></div>
+  <div class="btn-row"><button id="btn_svg">⬇ Fabricator SVG</button></div>
   <p class="note" id="preview_note">Preview shows the artwork centered in the mat border. Fabricator SVG uses red 0.025 mm cut paths at the selected standard frame size, with the pattern running flush to the mat opening edge.</p>
 </div>
 </main>
@@ -255,9 +275,11 @@ function updateFabricationLayout() {
   frameSelect.disabled=!material.hasMat;
   if(borderToggle) borderToggle.disabled=material.hasMat;
   const borderCtrl=document.getElementById('border_ctrl');
-  if(borderCtrl) borderCtrl.style.display=material.hasMat?'none':'';
+  if(borderCtrl) borderCtrl.hidden=material.hasMat;
   const borderInfo=document.getElementById('border_info');
-  if(borderInfo) borderInfo.style.display=material.hasMat?'none':'';
+  if(borderInfo) borderInfo.hidden=material.hasMat;
+  const frameCtrl=document.getElementById('frame_ctrl');
+  if(frameCtrl) frameCtrl.hidden=!material.hasMat;
   const borderValue=document.getElementById('v_border');
   if(borderValue) borderValue.textContent=material.hasMat?'':(borderOn?`${material.borderIn} in`:'off');
   const copies=panelLayout().length;
@@ -934,7 +956,6 @@ function buildSvg() {
 }
 
 // ── Wiring ───────────────────────────────────────────────────────
-document.getElementById('btn_gen').onclick = generate;
 // Material and standard sheet size set stock dimensions, web spacing, and the
 // feasible cell-count range; the selected mat size determines the opening.
 const materialSelect=document.getElementById('s_material');
@@ -982,13 +1003,25 @@ softnessEl.onchange=updateSoftness;
 function updateAttractorControls() {
   const hasAttractor=+document.getElementById('s_attractors').value>0;
   const free=document.getElementById('s_placement').value==='free';
-  document.getElementById('s_placement').disabled=!hasAttractor;
-  ['s_ax','s_ay'].forEach(id=>{document.getElementById(id).disabled=!hasAttractor||!free;});
-  ['s_strength','s_spread'].forEach(id=>{document.getElementById(id).disabled=!hasAttractor;});
+  document.getElementById('attractor_placement_ctrl').hidden=!hasAttractor;
+  ['attractor_ax_ctrl','attractor_ay_ctrl'].forEach(id=>{document.getElementById(id).hidden=!hasAttractor||!free;});
+  ['attractor_strength_ctrl','attractor_spread_ctrl'].forEach(id=>{document.getElementById(id).hidden=!hasAttractor;});
+  document.getElementById('attractor_position_note').hidden=!hasAttractor||!free;
 }
 document.getElementById('s_attractors').addEventListener('change',updateAttractorControls);
 document.getElementById('s_placement').addEventListener('change',updateAttractorControls);
 updateAttractorControls();
+// Pick a different seed inside the input's allowed range, then let the normal
+// seed handler rebuild the deterministic point field.
+const seedInput=document.getElementById('s_seed');
+document.getElementById('btn_seed').onclick=()=>{
+  const min=Number(seedInput.min)||0, max=Number(seedInput.max)||99999999;
+  const current=String(seedInput.value);
+  let next=current;
+  while(next===current) next=String(Math.floor(min+Math.random()*(max-min+1)));
+  seedInput.value=next;
+  seedInput.dispatchEvent(new Event('input',{bubbles:true}));
+};
 document.getElementById('btn_svg').onclick = () => {
   Fab.downloadTextFile(buildSvg(),'voronoi-web-generator-fabricator.svg','image/svg+xml');
 };
